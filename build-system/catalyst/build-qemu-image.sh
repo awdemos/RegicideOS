@@ -295,13 +295,20 @@ ROOTS_TARGET="${ROOTS_PART}"
 LUKS_UUID=""
 if [[ "${ENCRYPT}" == true ]]; then
     echo "Setting up LUKS encryption on ROOTS partition..."
+    # Canonicalize the passphrase: cryptsetup --key-file consumes the file
+    # verbatim, including any trailing newline, which interactive boot
+    # prompts (GRUB cryptomount, initramfs ask-password) can never produce.
+    PASS_KEY_FILE="$(mktemp)"
     if [[ "${PASSPHRASE_FILE}" == "-" ]]; then
-        cryptsetup luksFormat --batch-mode --type luks2 --label regicideos --key-file - "${ROOTS_PART}"
-        cryptsetup open --type luks2 --key-file - "${ROOTS_PART}" regicideos
+        pass="$(cat)"
     else
-        cryptsetup luksFormat --batch-mode --type luks2 --label regicideos --key-file "${PASSPHRASE_FILE}" "${ROOTS_PART}"
-        cryptsetup open --type luks2 --key-file "${PASSPHRASE_FILE}" "${ROOTS_PART}" regicideos
+        pass="$(cat "${PASSPHRASE_FILE}")"
     fi
+    printf '%s' "${pass}" > "${PASS_KEY_FILE}"
+    cryptsetup luksFormat --batch-mode --type luks2 --label regicideos --key-file "${PASS_KEY_FILE}" "${ROOTS_PART}"
+    cryptsetup open --type luks2 --key-file "${PASS_KEY_FILE}" "${ROOTS_PART}" regicideos
+    # Keep the canonical passphrase file for the embedded initramfs key.
+    PASSPHRASE_FILE="${PASS_KEY_FILE}"
     ROOTS_TARGET="/dev/mapper/regicideos"
     LUKS_UUID=$(cryptsetup luksUUID "${ROOTS_PART}")
     echo "LUKS container opened: ${ROOTS_TARGET} (UUID: ${LUKS_UUID})"
@@ -374,32 +381,6 @@ if [[ -f "${MOUNT_DIR}/usr/bin/newuidmap" && -f "${MOUNT_DIR}/usr/bin/newgidmap"
     chmod u+s "${MOUNT_DIR}/usr/bin/newuidmap" "${MOUNT_DIR}/usr/bin/newgidmap"
 fi
 
-# ---------------------------------------------------------------------------
-# Seed the /etc and /var subvolumes with the stage4 contents.
-# /var cannot be an overlay because systemd-logind and other services rename
-# directories under /var, and overlayfs returns EXDEV for directory renames
-# even with redirect_dir=on.
-# /etc cannot be an overlay either: overlayfs lowerdir and upperdir must live
-# on the same filesystem, but ROOTS and OVERLAY are separate Btrfs partitions.
-# Cross-partition overlay writes fail with EXDEV ("Invalid cross-device link"),
-# breaking systemd-tmpfiles, ssh-keygen, and other early-boot setup.
-# Mount both as real Btrfs subvolumes instead.
-# ---------------------------------------------------------------------------
-echo "Seeding /etc subvolume..."
-mount "${OVERLAY_PART}" "${OVERLAY_TMP}"
-cp -aT "${MOUNT_DIR}/etc" "${OVERLAY_TMP}/etc"
-# The stage4 tarball sometimes leaves /etc as 0700. Many systemd services run
-# as non-root users and must traverse /etc to read their configuration, so
-# ensure the directory is world-executable (and root-owned).
-chmod 0755 "${OVERLAY_TMP}/etc"
-# Portage configuration must be readable by regular users so `emerge --info`,
-# `emerge -pv <pkg>`, etc. work for the default desktop user. Catalyst creates
-# /etc/portage as 0700, so fix it in the seeded subvolume.
-chmod 0755 "${OVERLAY_TMP}/etc/portage"
-chmod -R go+rX "${OVERLAY_TMP}/etc/portage"
-echo "Seeding /var subvolume..."
-cp -aT "${MOUNT_DIR}/var" "${OVERLAY_TMP}/var"
-umount "${OVERLAY_TMP}"
 
 # Ensure mountpoint directories exist
 mkdir -p "${MOUNT_DIR}/overlay"
@@ -463,9 +444,6 @@ ${ROOTS_FSTAB_SPEC}   /       btrfs   defaults,noatime           0 0
 # Writable overlay partition
 LABEL=OVERLAY /overlay btrfs   defaults,noatime           0 0
 
-# User data
-LABEL=HOME    /home   btrfs   subvol=home,defaults,noatime           0 0
-
 # Mutable system directories.
 # /usr is intentionally omitted: dracut treats a separate /usr mount
 # specially and breaks merged-/usr switch-root.
@@ -476,7 +454,12 @@ LABEL=HOME    /home   btrfs   subvol=home,defaults,noatime           0 0
 LABEL=OVERLAY /etc    btrfs   subvol=etc,defaults,noatime,x-systemd.requires-mounts-for=/overlay 0 0
 LABEL=OVERLAY /var    btrfs   subvol=var,defaults,noatime,x-systemd.requires-mounts-for=/overlay 0 0
 LABEL=HOME    /home   btrfs   subvol=home,defaults,noatime 0 0
+
+# EFI System Partition, automounted on access (matches RegicideOSArch).
+LABEL=EFI     /efi    vfat    defaults,noatime,noauto,x-systemd.automount,x-systemd.idle-timeout=60 0 2
 EOF
+
+mkdir -p "${MOUNT_DIR}/efi"
 
 if [[ "${ENCRYPT}" == true ]]; then
     cat >> "${MOUNT_DIR}/etc/fstab" << EOF
@@ -664,6 +647,33 @@ return 1
 HOOKEOF
     chmod 0755 "${MOUNT_DIR}/usr/lib/dracut/modules.d/99regicide-crypt/cryptroot-unlock.sh"
 fi
+# ---------------------------------------------------------------------------
+# Seed the /etc and /var subvolumes with the stage4 contents.
+# /var cannot be an overlay because systemd-logind and other services rename
+# directories under /var, and overlayfs returns EXDEV for directory renames
+# even with redirect_dir=on.
+# /etc cannot be an overlay either: overlayfs lowerdir and upperdir must live
+# on the same filesystem, but ROOTS and OVERLAY are separate Btrfs partitions.
+# Cross-partition overlay writes fail with EXDEV ("Invalid cross-device link"),
+# breaking systemd-tmpfiles, ssh-keygen, and other early-boot setup.
+# Mount both as real Btrfs subvolumes instead.
+# ---------------------------------------------------------------------------
+echo "Seeding /etc subvolume..."
+mount "${OVERLAY_PART}" "${OVERLAY_TMP}"
+cp -aT "${MOUNT_DIR}/etc" "${OVERLAY_TMP}/etc"
+# The stage4 tarball sometimes leaves /etc as 0700. Many systemd services run
+# as non-root users and must traverse /etc to read their configuration, so
+# ensure the directory is world-executable (and root-owned).
+chmod 0755 "${OVERLAY_TMP}/etc"
+# Portage configuration must be readable by regular users so `emerge --info`,
+# `emerge -pv <pkg>`, etc. work for the default desktop user. Catalyst creates
+# /etc/portage as 0700, so fix it in the seeded subvolume.
+chmod 0755 "${OVERLAY_TMP}/etc/portage"
+chmod -R go+rX "${OVERLAY_TMP}/etc/portage"
+echo "Seeding /var subvolume..."
+cp -aT "${MOUNT_DIR}/var" "${OVERLAY_TMP}/var"
+umount "${OVERLAY_TMP}"
+
 
 # ---------------------------------------------------------------------------
 # Mount EFI partition and special filesystems for chroot
