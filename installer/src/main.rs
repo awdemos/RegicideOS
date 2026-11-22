@@ -27,6 +27,12 @@ use std::sync::Mutex;
 
 static ACTIVE_KEYFILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 // Execute commands with full error output
 fn validate_block_device_path(path: &str) -> Result<()> {
     if path.is_empty()
@@ -96,30 +102,87 @@ fn write_passphrase_key_file(passphrase: &str) -> Result<std::path::PathBuf> {
         .mode(0o600)
         .open(&key_file)
         .with_context(|| "Failed to create LUKS passphrase key file")?;
-    file.write_all(passphrase.as_bytes())
-        .with_context(|| "Failed to write LUKS passphrase key file")?;
-    file.flush()
-        .with_context(|| "Failed to flush LUKS passphrase key file")?;
-    if let Ok(mut guard) = ACTIVE_KEYFILE.lock() {
-        *guard = Some(key_file.clone());
-    }
+    *lock_unpoisoned(&ACTIVE_KEYFILE) = Some(key_file.clone());
+    write_key_file_contents(&mut file, passphrase, &key_file)?;
     Ok(key_file)
+}
+
+fn write_key_file_contents<W: Write>(
+    file: &mut W,
+    passphrase: &str,
+    key_file: &Path,
+) -> Result<()> {
+    let write_result = (|| -> Result<()> {
+        file.write_all(passphrase.as_bytes())
+            .with_context(|| "Failed to write LUKS passphrase key file")?;
+        file.flush()
+            .with_context(|| "Failed to flush LUKS passphrase key file")?;
+        Ok(())
+    })();
+
+    match write_result {
+        Ok(()) => Ok(()),
+        Err(primary_error) => match secure_wipe_file(key_file) {
+            Ok(()) => Err(primary_error),
+            Err(cleanup_error) => Err(anyhow::anyhow!(
+                "{primary_error:#}; cleanup also failed: {cleanup_error:#}"
+            )),
+        },
+    }
+}
+
+fn finish_cryptsetup_operation<T>(
+    operation_result: Result<T>,
+    cleanup_result: Result<()>,
+    error_context: &'static str,
+) -> Result<T> {
+    match (operation_result, cleanup_result) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Ok(_), Err(cleanup_error)) => Err(cleanup_error),
+        (Err(operation_error), Ok(())) => Err(operation_error).context(error_context),
+        (Err(operation_error), Err(cleanup_error)) => Err(anyhow::anyhow!(
+            "{error_context}: {operation_error:#}; key file cleanup also failed: {cleanup_error:#}"
+        )),
+    }
 }
 
 fn secure_wipe_file(path: &std::path::Path) -> Result<()> {
     use std::io::Seek;
-    let metadata = std::fs::metadata(path).ok();
-    let size = metadata.as_ref().map(|m| m.len() as usize).unwrap_or(0);
-    if size > 0 {
-        let file = std::fs::OpenOptions::new().write(true).open(path).ok();
-        if let Some(mut f) = file {
-            let _ = f.rewind();
-            let _ = f.write_all(&vec![0u8; size]);
-            let _ = f.flush();
+
+    let size = match std::fs::metadata(path) {
+        Ok(metadata) => metadata.len() as usize,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error)
+                .with_context(|| format!("Failed to inspect key file {}", path.display()));
         }
+    };
+    let wipe_result = (|| -> Result<()> {
+        if size > 0 {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(path)
+                .with_context(|| {
+                    format!("Failed to open key file {} for wiping", path.display())
+                })?;
+            file.rewind()?;
+            file.write_all(&vec![0u8; size])?;
+            file.flush()?;
+            file.sync_all()?;
+        }
+        Ok(())
+    })();
+    let removal_result = std::fs::remove_file(path)
+        .with_context(|| format!("Failed to remove key file {}", path.display()));
+
+    match (wipe_result, removal_result) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(wipe_error), Ok(())) => Err(wipe_error),
+        (Ok(()), Err(removal_error)) => Err(removal_error),
+        (Err(wipe_error), Err(removal_error)) => Err(anyhow::anyhow!(
+            "{wipe_error:#}; removal also failed: {removal_error:#}"
+        )),
     }
-    let _ = std::fs::remove_file(path);
-    Ok(())
 }
 
 fn get_luks_uuid(device: &str) -> Result<String> {
@@ -1325,16 +1388,12 @@ fn format_drive(drive: &str, layout: &[Partition]) -> Result<()> {
                     ],
                 );
 
-                secure_wipe_file(&key_file)?;
-
-                match format_result {
-                    Ok(_) => {
-                        println!("DEBUG: LUKS format successful for {current_name}");
-                    }
-                    Err(e) => {
-                        bail!("Failed to format LUKS partition: {}", e);
-                    }
-                }
+                finish_cryptsetup_operation(
+                    format_result,
+                    secure_wipe_file(&key_file),
+                    "Failed to format LUKS partition",
+                )?;
+                println!("DEBUG: LUKS format successful for {current_name}");
 
                 if let Some(ref label) = partition.label {
                     validate_label(label)?;
@@ -1357,11 +1416,11 @@ fn format_drive(drive: &str, layout: &[Partition]) -> Result<()> {
                         "regicideos",
                     ],
                 );
-                secure_wipe_file(&open_key_file)?;
-
-                if open_result.is_err() {
-                    bail!("Failed to open LUKS partition");
-                }
+                finish_cryptsetup_operation(
+                    open_result,
+                    secure_wipe_file(&open_key_file),
+                    "Failed to open LUKS partition",
+                )?;
 
                 let mut attempts = 0;
                 while !Path::new("/dev/mapper/regicideos").exists() && attempts < 10 {
@@ -3236,15 +3295,31 @@ async fn parse_config(mut config: Config, interactive: bool) -> Result<Config> {
     Ok(config)
 }
 
+fn cleanup_tracked_key_file(active_key_file: &Mutex<Option<std::path::PathBuf>>) {
+    let key_file = {
+        let guard = lock_unpoisoned(active_key_file);
+        guard.clone()
+    };
+    let Some(key_file) = key_file else {
+        return;
+    };
+
+    match secure_wipe_file(&key_file) {
+        Ok(()) => {
+            let mut guard = lock_unpoisoned(active_key_file);
+            if guard.as_ref() == Some(&key_file) {
+                *guard = None;
+            }
+        }
+        Err(error) => warn(&format!("Failed to clean up LUKS key file: {error}")),
+    }
+}
+
 fn cleanup_on_failure() {
     warn("Cleaning up due to installation failure...");
 
     // Wipe any live LUKS passphrase key file before unmounting/closing.
-    if let Ok(mut guard) = ACTIVE_KEYFILE.lock() {
-        if let Some(key_file) = guard.take() {
-            let _ = secure_wipe_file(&key_file);
-        }
-    }
+    cleanup_tracked_key_file(&ACTIVE_KEYFILE);
 
     // Unmount filesystems
     let _ = execute("umount -R /mnt/root 2>/dev/null");
@@ -3262,8 +3337,22 @@ fn cleanup_on_failure() {
     info("Cleanup completed");
 }
 
+fn with_failure_cleanup<T>(result: Result<T>, cleanup: impl FnOnce()) -> Result<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            cleanup();
+            Err(error)
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    with_failure_cleanup(run_installer().await, cleanup_on_failure)
+}
+
+async fn run_installer() -> Result<()> {
     // Set up cleanup handler
     let cleanup_flag = Arc::new(AtomicBool::new(false));
     let cleanup_flag_clone = cleanup_flag.clone();
@@ -3479,14 +3568,202 @@ async fn main() -> Result<()> {
     println!("{separator}");
     println!();
 
-    Ok(()).inspect_err(|_e| {
-        cleanup_on_failure();
-    })
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests_main {
     use super::*;
+
+    struct FailingWriter {
+        fail_flush: bool,
+    }
+
+    impl std::io::Write for FailingWriter {
+        fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+            if self.fail_flush {
+                Ok(buffer.len())
+            } else {
+                Err(std::io::Error::other("injected write failure"))
+            }
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            if self.fail_flush {
+                Err(std::io::Error::other("injected flush failure"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn secure_wipe_removes_key_file() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("regicide-key-{}", std::process::id()));
+        std::fs::write(&path, b"secret")?;
+        secure_wipe_file(&path)?;
+        assert!(!path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn secure_wipe_reports_cleanup_failure() {
+        let result = secure_wipe_file(std::path::Path::new("/tmp"));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn secure_wipe_reports_wipe_and_removal_errors() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("regicide-wipe-dir-{}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        std::fs::write(path.join("payload"), b"secret")?;
+
+        let error = secure_wipe_file(&path).expect_err("wiping a directory must fail");
+        let message = format!("{error:#}");
+        assert!(message.contains("Failed to open key file"), "{message}");
+        assert!(message.contains("Failed to remove key file"), "{message}");
+
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn secure_wipe_propagates_metadata_errors() -> Result<()> {
+        let base = std::env::temp_dir().join(format!("regicide-metadata-{}", std::process::id()));
+        std::fs::write(&base, b"not a directory")?;
+
+        let error = secure_wipe_file(&base.join("key"))
+            .expect_err("metadata errors other than absence must fail");
+        assert!(format!("{error:#}").contains("Failed to inspect key file"));
+
+        std::fs::remove_file(base)?;
+        Ok(())
+    }
+
+    #[test]
+    fn key_file_write_and_flush_failures_are_cleaned_up() -> Result<()> {
+        for fail_flush in [false, true] {
+            let path = std::env::temp_dir().join(format!(
+                "regicide-write-failure-{fail_flush}-{}",
+                std::process::id()
+            ));
+            std::fs::write(&path, b"partial secret")?;
+            let mut writer = FailingWriter { fail_flush };
+
+            let error = write_key_file_contents(&mut writer, "secret", &path)
+                .expect_err("injected write failure must be returned");
+            let message = format!("{error:#}");
+            let expected_context = if fail_flush {
+                "Failed to flush LUKS passphrase key file"
+            } else {
+                "Failed to write LUKS passphrase key file"
+            };
+            assert!(message.contains(expected_context), "{message}");
+            assert!(!path.exists(), "failed key file was not removed");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn key_file_write_failure_reports_cleanup_error() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("regicide-write-dir-{}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        std::fs::write(path.join("payload"), b"secret")?;
+        let mut writer = FailingWriter { fail_flush: false };
+
+        let error = write_key_file_contents(&mut writer, "secret", &path)
+            .expect_err("injected write failure must be returned");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("Failed to write LUKS passphrase key file"),
+            "{message}"
+        );
+        assert!(message.contains("cleanup also failed"), "{message}");
+        assert!(message.contains("Failed to remove key file"), "{message}");
+
+        std::fs::remove_dir_all(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn tracked_keyfile_cleanup_recovers_from_poison() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("regicide-poisoned-{}", std::process::id()));
+        std::fs::write(&path, b"secret")?;
+        let active = Mutex::new(Some(path.clone()));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = active.lock().expect("test mutex must lock");
+            panic!("intentionally poison test mutex");
+        }));
+        assert!(active.is_poisoned());
+
+        cleanup_tracked_key_file(&active);
+
+        assert!(!path.exists());
+        assert!(lock_unpoisoned(&active).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn tracked_keyfile_cleanup_retains_failure_for_retry() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("regicide-retry-{}", std::process::id()));
+        std::fs::create_dir(&path)?;
+        std::fs::write(path.join("payload"), b"secret")?;
+        let active = Mutex::new(Some(path.clone()));
+
+        cleanup_tracked_key_file(&active);
+        assert_eq!(lock_unpoisoned(&active).as_deref(), Some(path.as_path()));
+
+        std::fs::remove_dir_all(&path)?;
+        std::fs::write(&path, b"secret")?;
+        cleanup_tracked_key_file(&active);
+        assert!(!path.exists());
+        assert!(lock_unpoisoned(&active).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn failure_cleanup_runs_only_for_errors() {
+        let cleanup_calls = std::cell::Cell::new(0);
+        let success: Result<()> = with_failure_cleanup(Ok(()), || {
+            cleanup_calls.set(cleanup_calls.get() + 1);
+        });
+        assert!(success.is_ok());
+        assert_eq!(cleanup_calls.get(), 0);
+
+        let failure: Result<()> = with_failure_cleanup(Err(anyhow::anyhow!("injected")), || {
+            cleanup_calls.set(cleanup_calls.get() + 1);
+        });
+        assert!(failure.is_err());
+        assert_eq!(cleanup_calls.get(), 1);
+    }
+
+    #[test]
+    fn cryptsetup_errors_survive_keyfile_cleanup_failures() {
+        let result: Result<()> = finish_cryptsetup_operation(
+            Err(anyhow::anyhow!("cryptsetup format failed")),
+            Err(anyhow::anyhow!("key cleanup failed")),
+            "Failed to format LUKS partition",
+        );
+        let message = format!("{:#}", result.expect_err("operation must fail"));
+        assert!(
+            message.contains("Failed to format LUKS partition"),
+            "{message}"
+        );
+        assert!(message.contains("cryptsetup format failed"), "{message}");
+        assert!(message.contains("key cleanup failed"), "{message}");
+
+        let result: Result<()> = finish_cryptsetup_operation(
+            Err(anyhow::anyhow!("cryptsetup open failed")),
+            Ok(()),
+            "Failed to open LUKS partition",
+        );
+        let message = format!("{:#}", result.expect_err("operation must fail"));
+        assert!(
+            message.contains("Failed to open LUKS partition"),
+            "{message}"
+        );
+        assert!(message.contains("cryptsetup open failed"), "{message}");
+    }
 
     #[test]
     fn test_validate_safe_path_nonexistent() -> Result<()> {
