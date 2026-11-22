@@ -54,7 +54,7 @@ src_install() {
 	
 	# Install configuration
 	insinto /etc/btrmind
-	doins config/btrmind.toml
+	newins config/btrmind.toml config.toml
 	
 	# Install systemd service
 	if use systemd; then
@@ -106,8 +106,8 @@ pkg_postinst() {
 	elog "  journalctl -u btrmind -f     # Service logs"
 	elog "  btrmind stats                # AI learning stats"
 	elog ""
-	elog "The AI will learn and optimize your storage over 7-14 days."
-	elog "Initial actions use rule-based heuristics until learning converges."
+	elog "The packaged service runs in dry-run monitor-only mode by default."
+	elog "Destructive actions require an explicit root invocation without dry-run mode."
 }
 
 pkg_prerm() {

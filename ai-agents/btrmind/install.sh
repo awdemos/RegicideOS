@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-INSTALL_DIR="/usr/local/bin"
+INSTALL_DIR="/usr/bin"
 CONFIG_DIR="/etc/btrmind"
 DATA_DIR="/var/lib/btrmind"
 SERVICE_FILE="/etc/systemd/system/btrmind.service"
