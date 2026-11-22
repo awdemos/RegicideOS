@@ -1,7 +1,7 @@
+use crate::process::command;
 use crate::SystemMetrics;
 use anyhow::{bail, Context, Result};
 use std::path::Path;
-use std::process::Command;
 use tracing::{debug, warn};
 
 pub struct BtrfsMonitor {
@@ -9,24 +9,23 @@ pub struct BtrfsMonitor {
 }
 
 impl BtrfsMonitor {
-    pub fn new(target_path: &str) -> Result<Self> {
+    pub async fn new(target_path: &str) -> Result<Self> {
         let path = Path::new(target_path);
         if !path.exists() {
             bail!("Target path does not exist: {}", target_path);
         }
 
         // Verify this is a BTRFS filesystem
-        Self::verify_btrfs(target_path)?;
+        Self::verify_btrfs(target_path).await?;
 
         Ok(Self {
             target_path: target_path.to_string(),
         })
     }
 
-    fn verify_btrfs(path: &str) -> Result<()> {
-        let output = Command::new("stat")
-            .args(["-f", "-c", "%T", path])
-            .output()
+    async fn verify_btrfs(path: &str) -> Result<()> {
+        let output = command("stat", &["-f", "-c", "%T", path])
+            .await
             .context("Failed to check filesystem type")?;
 
         if !output.status.success() {
@@ -70,9 +69,8 @@ impl BtrfsMonitor {
     }
 
     async fn get_disk_usage(&self) -> Result<DiskUsage> {
-        let output = Command::new("df")
-            .args(["-BM", &self.target_path])
-            .output()
+        let output = command("df", &["-BM", &self.target_path])
+            .await
             .context("Failed to run df command")?;
 
         if !output.status.success() {
@@ -141,9 +139,7 @@ impl BtrfsMonitor {
 
     async fn get_metadata_usage(&self) -> Result<f64> {
         // Try to get BTRFS filesystem usage
-        let output = Command::new("btrfs")
-            .args(["filesystem", "usage", "-b", &self.target_path])
-            .output();
+        let output = command("btrfs", &["filesystem", "usage", "-b", &self.target_path]).await;
 
         match output {
             Ok(output) if output.status.success() => {
@@ -202,7 +198,7 @@ mod tests {
     async fn test_disk_usage_collection() {
         // Test against root filesystem (should always exist)
         // Skip BTRFS verification for cross-platform testing
-        let monitor = match BtrfsMonitor::new("/") {
+        let monitor = match BtrfsMonitor::new("/").await {
             Ok(monitor) => monitor,
             Err(_) => {
                 // Skip test if we can't create monitor (e.g., on non-Linux systems)
@@ -226,16 +222,16 @@ mod tests {
         assert!(metrics.free_space_mb >= 0.0);
     }
 
-    #[test]
-    fn test_invalid_path() {
-        let result = BtrfsMonitor::new("/nonexistent/path");
+    #[tokio::test]
+    async fn test_invalid_path() {
+        let result = BtrfsMonitor::new("/nonexistent/path").await;
         assert!(result.is_err());
     }
 
     #[tokio::test]
     async fn test_metrics_structure() {
         // Use a mock filesystem check
-        let monitor = match BtrfsMonitor::new("/tmp") {
+        let monitor = match BtrfsMonitor::new("/tmp").await {
             Ok(monitor) => monitor,
             Err(_) => {
                 // Skip test if we can't create monitor
