@@ -188,6 +188,34 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        if self.monitoring.poll_interval == 0 {
+            anyhow::bail!("Poll interval must be greater than zero");
+        }
+        if self.monitoring.trend_analysis_window == 0 {
+            anyhow::bail!("Trend analysis window must be greater than zero");
+        }
+        if self.actions.snapshot_keep_count == 0 {
+            anyhow::bail!("Snapshot retention must be greater than zero");
+        }
+        let numeric = [
+            self.thresholds.warning_level,
+            self.thresholds.critical_level,
+            self.thresholds.emergency_level,
+            self.learning.reward_smoothing,
+            self.learning.exploration_rate,
+            self.learning.learning_rate,
+            self.learning.discount_factor,
+        ];
+        if numeric.iter().any(|value| !value.is_finite()) {
+            anyhow::bail!("Configuration percentages and learning values must be finite");
+        }
+        if !(0.0..=1.0).contains(&self.learning.reward_smoothing) {
+            anyhow::bail!("Reward smoothing must be between 0 and 1");
+        }
+        if self.thresholds.warning_level < 0.0 {
+            anyhow::bail!("Warning level must not be negative");
+        }
+
         // Validate thresholds
         if self.thresholds.warning_level >= self.thresholds.critical_level {
             anyhow::bail!("Warning level must be less than critical level");
@@ -277,6 +305,21 @@ mod tests {
         config.thresholds.warning_level = 95.0;
         config.thresholds.critical_level = 85.0; // Invalid: less than warning
 
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn test_invalid_runtime_values() {
+        let mut config = Config::default();
+        config.monitoring.poll_interval = 0;
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.thresholds.warning_level = f64::NAN;
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.actions.snapshot_keep_count = 0;
         assert!(config.validate().is_err());
     }
 }
