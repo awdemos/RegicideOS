@@ -56,7 +56,9 @@ pub fn human_to_bytes(size: &str) -> Result<u64> {
         _ => bail!("Invalid size unit: {}", unit),
     };
 
-    Ok(number * multiplier)
+    number
+        .checked_mul(multiplier)
+        .ok_or_else(|| anyhow::anyhow!("Size exceeds supported range"))
 }
 
 pub fn is_efi() -> bool {
@@ -139,6 +141,11 @@ mod tests {
         assert!(human_to_bytes("512X").is_err());
 
         Ok(())
+    }
+
+    #[test]
+    fn test_human_to_bytes_rejects_overflow() {
+        assert!(human_to_bytes(&format!("{}P", u64::MAX)).is_err());
     }
 
     #[test]
