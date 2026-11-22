@@ -63,6 +63,7 @@ class ImageTests(unittest.TestCase):
         from unittest.mock import patch, MagicMock
         with patch("urllib.request.urlopen") as mock_urlopen:
             response = MagicMock()
+            response.__enter__.return_value.headers.get.return_value = None
             response.__enter__.return_value.read.side_effect = [b"image payload", b""]
             mock_urlopen.return_value = response
             dest = image.fetch("https://example.com/release.tar.xz")
@@ -72,6 +73,77 @@ class ImageTests(unittest.TestCase):
     def test_fetch_rejects_url_without_filename(self):
         with self.assertRaises(SystemExit):
             image.fetch("https://example.com/regicide/")
+
+    def test_download_failure_preserves_existing_file_and_removes_temporary_data(self):
+        destination = image.CACHE_DIR / "release.tar.xz"
+        destination.write_bytes(b"known good")
+        response = mock.MagicMock()
+        response.__enter__.return_value.headers.get.return_value = None
+        response.__enter__.return_value.read.side_effect = [b"partial", OSError("interrupted")]
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            with self.assertRaises(SystemExit):
+                image._download("https://example.com/release.tar.xz", destination)
+        self.assertEqual(destination.read_bytes(), b"known good")
+        self.assertEqual(list(image.CACHE_DIR.glob("*.tmp")), [])
+
+    def test_download_truncated_response_preserves_existing_file(self):
+        destination = image.CACHE_DIR / "release.tar.xz"
+        destination.write_bytes(b"known good")
+        response = mock.MagicMock()
+        response.__enter__.return_value.headers.get.return_value = "20"
+        response.__enter__.return_value.read.side_effect = [b"partial", b""]
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            with self.assertRaises(SystemExit):
+                image._download("https://example.com/release.tar.xz", destination)
+        self.assertEqual(destination.read_bytes(), b"known good")
+        self.assertEqual(list(image.CACHE_DIR.glob("*.tmp")), [])
+
+    def test_download_rejects_malformed_content_length(self):
+        destination = image.CACHE_DIR / "release.tar.xz"
+        destination.write_bytes(b"known good")
+        response = mock.MagicMock()
+        response.__enter__.return_value.headers.get.return_value = "not-a-length"
+        response.__enter__.return_value.read.side_effect = [b"partial", b""]
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            with self.assertRaises(SystemExit):
+                image._download("https://example.com/release.tar.xz", destination)
+        self.assertEqual(destination.read_bytes(), b"known good")
+        self.assertEqual(list(image.CACHE_DIR.glob("*.tmp")), [])
+
+    def test_download_replace_failure_preserves_existing_file(self):
+        destination = image.CACHE_DIR / "release.tar.xz"
+        destination.write_bytes(b"known good")
+        response = mock.MagicMock()
+        response.__enter__.return_value.headers.get.return_value = None
+        response.__enter__.return_value.read.side_effect = [b"new data", b""]
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            with mock.patch.object(image.os, "replace", side_effect=OSError("replace failed")):
+                with self.assertRaises(SystemExit):
+                    image._download("https://example.com/release.tar.xz", destination)
+        self.assertEqual(destination.read_bytes(), b"known good")
+        self.assertEqual(list(image.CACHE_DIR.glob("*.tmp")), [])
+
+    def test_download_cleanup_failure_preserves_original_error(self):
+        destination = image.CACHE_DIR / "release.tar.xz"
+        destination.write_bytes(b"known good")
+        response = mock.MagicMock()
+        response.__enter__.return_value.headers.get.return_value = None
+        response.__enter__.return_value.read.side_effect = [b"partial", OSError("interrupted")]
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            with mock.patch.object(Path, "unlink", side_effect=OSError("cleanup failed")):
+                with mock.patch.object(rc, "die", wraps=rc.die) as mock_die:
+                    with self.assertRaises(SystemExit):
+                        image._download("https://example.com/release.tar.xz", destination)
+        message = mock_die.call_args.args[0]
+        self.assertIn("interrupted", message)
+        self.assertIn("cleanup failed", message)
+        self.assertEqual(destination.read_bytes(), b"known good")
+
+    def test_download_parent_creation_failure_is_managed(self):
+        destination = image.CACHE_DIR / "nested" / "release.tar.xz"
+        with mock.patch.object(Path, "mkdir", side_effect=OSError("mkdir failed")):
+            with self.assertRaises(SystemExit):
+                image._download("https://example.com/release.tar.xz", destination)
 
     def test_verify_checksum_downloads_checksum_file(self):
         image_file = image.CACHE_DIR / "release.tar.xz"
@@ -92,6 +164,19 @@ class ImageTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             image.verify_checksum(image_file, f"{url_root}/checksums.sha256")
 
+    def test_verify_checksum_rejects_malformed_digest(self):
+        image_file = image.CACHE_DIR / "release.tar.xz"
+        image_file.write_bytes(b"image data")
+        url_root = self._serve(
+            {"checksums.sha256": f"not-a-sha256  {image_file.name}\n".encode()}
+        )
+        with mock.patch.object(rc, "die", wraps=rc.die) as mock_die:
+            with mock.patch.object(rc, "info") as mock_info:
+                with self.assertRaises(SystemExit):
+                    image.verify_checksum(image_file, f"{url_root}/checksums.sha256")
+        mock_die.assert_called_once_with(f"Invalid SHA256 digest for {image_file.name}")
+        self.assertNotIn(mock.call("Checksum verified."), mock_info.call_args_list)
+
     def test_verify_checksum_skips_when_url_none(self):
         image_file = image.CACHE_DIR / "release.tar.xz"
         self.assertTrue(image.verify_checksum(image_file, None))
@@ -107,6 +192,14 @@ class ImageTests(unittest.TestCase):
         image_file.write_bytes(b"image data")
         with self.assertRaises(SystemExit):
             image.verify_sha256(image_file, "0" * 64)
+
+    def test_verify_sha256_rejects_malformed_digest(self):
+        image_file = image.CACHE_DIR / "release.tar.xz"
+        image_file.write_bytes(b"image data")
+        with mock.patch.object(rc, "die", wraps=rc.die) as mock_die:
+            with self.assertRaises(SystemExit):
+                image.verify_sha256(image_file, "not-a-sha256")
+        mock_die.assert_called_once_with(f"Invalid SHA256 digest for {image_file.name}")
 
     def test_install_tarball_dies_when_not_btrfs(self):
         roots_mount = self.tmpdir.name
