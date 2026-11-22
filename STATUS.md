@@ -1,197 +1,169 @@
 # RegicideOS Project Status
 
-> **Last Updated**: June 30, 2026
-> **Assessment By**: Sisyphus
-> **Methodology**: Source code inspection, build verification, serial-console boot verification
+> **Last Updated**: November 22, 2026
+> **Assessment**: Task 13 complete source gate passed; Task 14 blocked before image build by unavailable rootful container runtime
+> **Certification boundary**: This is not full production certification. Disposable OS-image certification is blocked by the missing Docker daemon socket, and bare-metal installation remains unverified.
 
----
+## Current component status
 
-## ⚠️ Critical Finding: Documentation Fiction (RESOLVED)
+| Component | Current source status | Verified evidence | Remaining certification boundary |
+|-----------|-----------------------|-------------------|----------------------------------|
+| Rust installer | Modular implementation with orchestrated install flow in `main.rs` and separate library, command, validation, filesystem, and logging modules | 52 Rust tests pass; 17 active Python installer tests pass | No current bare-metal installation evidence |
+| Image update tools | Mandatory install verification choice, private staged input bytes, atomic downloads, contained numeric-owner archive extraction, staged transactional handoff | Covered by the complete Python suite | Disposable VM update, rollback, and negative-digest checks pending |
+| BtrMind | Monitoring and optional cleanup with validated configuration, async subprocess deadlines, explicit privilege checks, and Rust 1.70-compatible source | 40 Rust tests pass; Python BtrMind tests included below | No service or destructive-action certification on an OS image |
+| Build pipeline | Catalyst/Dagger sources support stage4, SquashFS, QCOW2, and live ISO artifacts | ISO pipeline and asset tests included below | Task 14 build blocked by missing `/var/run/docker.sock`; fresh artifacts, checksums, and boot checks remain unverified |
+| COSMIC desktop | `build-system/catalyst/cosmic-overlay/` is populated with COSMIC and dependency ebuilds; finalization enables the greeter | Source overlay and pipeline are present | Fresh COSMIC image and greeter verification blocked with the Task 14 image build |
+| AI package agent | Not implemented | No current implementation | Future work |
 
-**Multiple project documents previously claimed features that did not exist.** README.md and build-system/README.md have been updated as of June 30, 2026 to reflect what actually builds and boots.
+The previous claims that the ISO was non-existent, the COSMIC overlay was empty, and the installer was a single-file monolith are obsolete. Historical QCOW2 serial-console and greeter results remain historical evidence only; they do not replace fresh image certification for the current source.
 
-Documents previously found to contain aspirational claims presented as fact:
-- `PLANS_OVERVIEW.md` - ~~Claims "85% complete" and "Ready for Phase 4"~~ ✅ Corrected to ~25-30%
-- `DEVELOPMENT_ROADMAP.md` - ~~Claims COSMIC integration is complete~~ ✅ Corrected
-- `README.md` - ✅ Corrected to reflect actual boot status and known blockers
-- `build-system/README.md` - ✅ Corrected with working build commands and current limitations
+## Verified test evidence
 
-**This STATUS.md remains the single source of truth.**
+Commands were run from the repository root on November 22, 2026.
 
----
+| Command | Result |
+|---------|--------|
+| `cargo fmt --all -- --check` | Passed after `cargo fmt --all` formatted the new safe-path test call |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed with no warnings |
+| `cargo test --workspace` | Passed after the final source fixes: 92 passed, 0 failed, comprising 52 installer tests and 40 BtrMind tests |
+| `cargo test -p installer --bin installer tests_main::staged_root_image_log_matches_verification -- --exact` | Passed with local unverified, local checksummed, and remote `Config` cases exercising the production message predicate |
+| `uv run --extra dev python -m pytest` | 251 passed, 0 failed, 3 skipped after the final source fixes |
+| `cargo build --workspace --release` | Passed; release binaries were written under `.cargo-targets/target/release/` |
+| `.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml config` | Passed; configuration loaded successfully |
+| `.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml cleanup` | Passed without destructive actions |
+| `just ci` | Passed, including Clippy, the release build, and a third normal parallel Cargo test run with 89 passed and 0 failed |
+| `bash -n ai-agents/btrmind/install.sh system-integration/btrmind/scripts/install-btrmind.sh` | Passed for every shell file changed from base `5d4b0be2` |
+| `shellcheck ai-agents/btrmind/install.sh system-integration/btrmind/scripts/install-btrmind.sh` | Passed with no findings |
+| `uv run --extra dev python -m pytest -rs` | Confirmed 248 passed, 0 failed, and the same 3 explicitly justified skips |
 
-## 📊 Actual Completion: ~25-30%
+Before the fix, the focused three-test parallel loop failed on run 24 of 30, and the new 100-iteration concurrent regression failed with `No such file or directory` and a failed safe-path assertion. The three tests previously shared `/tmp/test_base_<process-id>` and removed one another's directory. They now use distinct randomized directories with drop-based cleanup, while retaining their original assertions. The regression and all complete workspace runs pass after the fix. A configuration-level regression passes local unverified, local checksummed, and remote `Config` values through the production message helper. It verifies that local image staging without a checksum and with explicit `allow_unverified` logs `UNVERIFIED`, while local checksummed and remote staging retain the verified message. The configuration-based test initially failed against the previous boolean helper with three `E0308` argument errors, then passed after the helper accepted `&Config` with the production predicate unchanged.
 
-### Component Status Matrix
+## Final independent source review fixes
 
-| Component | Claimed | Actual | Evidence |
-|-----------|---------|--------|----------|
-| **BtrMind AI Agent** | Complete | **Real Implementation** | 280 lines, RL loop, 17/17 tests pass |
-| **AI Package Agent** | Complete | **Not Implemented** | No current implementation |
-| **Installer** | Complete | **Working Prototype** | 3,581-line monolith, basic installs work |
-| **Build System** | Complete | **Bootable Images Verified** | `output/regicide-cosmic.qcow2` and `output/regicide-cosmic-enc.qcow2` both reach `regicideos login:`; `systemd-logind` active (running) on both |
-| **COSMIC Desktop** | Complete | **In Progress** | `cosmic-overlay/` now contains ebuilds from `fsvm88/cosmic-overlay` (content-only, no nested `.git`); `cosmic-greeter` is enabled in `stage6-finalize.sh`; a COSMIC-enabled stage4 is being rebuilt via Dagger |
-| **Bootable ISO** | Complete | **Non-existent** | Live SquashFS exists, not yet ISO-hybrid |
-| **Base System Image** | Complete | **Bootable QCOW2** | Stage4 tarball → SquashFS → QCOW2 pipeline works |
-| **Rust Utilities** | Complete | **Via dotfiles only** | eza, bat, fd via overlay |
-| **Documentation** | Complete | **Updated June 30, 2026** | README reflects actual build/boot status |
+Focused regressions were run before each fix. The direct and A/B image-install tests both failed because the terminal installer received replacement bytes after checksum verification. They now prove that verification and installation use the same staged original bytes from a 0700 temporary directory under `/var/tmp`, with a 0600 input copy and cleanup after installation. The BtrMind real-temporary-directory cleanup test failed with GNU `find` reporting `invalid argument '+' to '-atime'`; it now passes with the combined `+7` argument, and the nonexistent-path failure test remains green. The installer preflight registration test initially did not compile because no per-call registration existed; it now observes registered staging while a real HTTP body download is paused, then verifies success transfer and cleanup. A separate cancellation regression pauses a loopback download after partial bytes arrive, aborts and joins preflight, yields, and verifies removal of the registered directory and partial file while preserving the original image. It failed with `cancelled staging directory was retained` when drop cleanup was disabled, then passed after the guard was restored. The Rust 1.70 compatibility regression failed on the missing remainder idiom and now passes with `self.step_count % 100 == 0`.
 
----
+Rust preflight staging is registered immediately after directory creation. A drop guard removes it on ordinary errors or future cancellation, success transfers the staged image while retaining signal-visible registration, and normal installer cleanup remains unchanged. These are source and test results only. They do not alter the Task 14 Docker blocker or certify OS, VM, or bare-metal behavior.
 
-## ✅ What Actually Works
+The complete Python suite's skips are explicit environment or optional-dependency boundaries:
 
-### 1. BtrMind (Real Implementation)
-- **Status**: Working prototype with real RL
-- **Tests**: 17/17 passing
-- **Features**: BTRFS monitoring, DQN learning, autonomous cleanup
-- **Code Quality**: Well-structured, async tokio, proper error handling
-- **Location**: `ai-agents/btrmind/`
+- `tests/iso/unit/test_dagger_pipeline_export.py`: the optional `dagger` Python module is unavailable.
+- `tests/regicide_update/test_ab_root_integration.py`: requires root for loop-device mounts.
+- `tests/regicide_update/test_integration.py`: requires root for loop-device mounts.
 
-### 2. Installer (Basic)
-- **Status**: Works for basic UEFI installs
-- **Features**: LUKS encryption, BTRFS with subvolumes, GRUB bootloader
-- **Issues**: 3,581-line monolith, 48% fix commit rate, unmaintainable
-- **Location**: `installer/src/main.rs`
+Before deletion, `uv run --extra dev python -m pytest tests/installer -v` reported 17 passed and 27 skipped. All 27 skips came from `test_config_validation.py` and `test_disk_operations.py`, which imported the superseded Python installer. Those two files were removed after confirming current Rust coverage. The active Python installer integration, safety, and Rust CLI suites remain and now report 17 passed with no skips.
 
-### 3. Build System (Verified)
-- **Status**: Builds bootable unencrypted and encrypted QCOW2 images
-- **Evidence**: `output/regicide-cosmic.qcow2` and `output/regicide-cosmic-enc.qcow2` both reach `regicideos login:` over the serial console; automated login + `systemctl status systemd-logind` confirms `active (running)` on both
-- **Improvements**: `build-manual.sh` was split into six cacheable stage scripts in `build-system/catalyst/stages/`, and `dagger_pipeline.py` runs each as a separate Dagger `withExec` so later stages can be cached independently.
-- **Known issues**: COSMIC ebuilds are missing from the local overlay; `/var` is now mounted as a real Btrfs subvolume to avoid overlayfs EXDEV errors for `systemd-logind`
-- **Location**: `build-system/catalyst/`, `build-system/dagger_pipeline.py`
+## Task 14 disposable OS-image certification attempt
 
----
+The required facility checks were run from the repository root on November 22, 2026. Exact results, with terminal color codes omitted, were:
 
-## ❌ What's Broken or Missing
+| Command | Exit status | Exact output |
+|---------|-------------|--------------|
+| `./scripts/check-container-runtime.sh` | 0 | `[INFO] Container runtime: unknown (default context)` |
+| `command -v dagger` | 0 | `/home/a/.local/bin/dagger` |
+| `command -v qemu-system-x86_64` | 0 | `/home/a/.local/bin/qemu-system-x86_64` |
 
-### Critical (Blocks Distribution Status)
+The runtime script exits successfully for anything other than detected rootless Podman. Its `unknown` result did not establish that a rootful daemon was reachable. The requested build command was therefore attempted:
 
-1. **No Bootable ISO**
-   - Cannot prove this is a Linux distribution
-   - Installer has nothing to install
-   - README says "Emergency Refactor in Progress"
+```bash
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --iso --skip-sign
+```
 
-2. **No Working Base Image**
-   - Still depends on Xenia Linux (upstream offline)
-   - Catalyst spec exists but untested
-   - Cannot verify installer works end-to-end
+It exited 1 after 0.842 seconds, before any image build stage. The exact Dagger connection failure was:
 
-### High Priority
+```text
+1   : connect ERROR [0.0s]
+1   : ! start engine: failed to run command [docker version]: exit status 1
+2   : ┆ exec docker version ERROR [0.0s]
+2   : ┆ ! failed to run command [docker version]: exit status 1
+2   : ┆ [0.0s] | failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory
+```
 
-4. **COSMIC Desktop Integration**
-   - `stage4-systemd-cosmic.sh` already runs `systemctl enable cosmic-greeter`
-   - `stage4-systemd-cosmic.spec` already lists `cosmic-base/cosmic-greeter` and related packages
-   - **Blocker**: `build-system/catalyst/cosmic-overlay/` contains only `package.accept_keywords/cosmic`; it has no ebuilds
-   - **Next step**: populate the overlay with ebuilds from the external `fsvm88/cosmic-overlay` (or add that repo to Catalyst's `repos:` list) so Portage can install `cosmic-base/cosmic-greeter`
+**Certification blocker:** a reachable rootful Docker-compatible container runtime is unavailable at `unix:///var/run/docker.sock`. Dagger and QEMU are installed, but Dagger cannot start its engine. No runtime startup, alternate socket, privilege escalation, or other infrastructure workaround was attempted.
 
-5. **Installer Monolith**
-   - 3,581 lines in single `main.rs`
-   - Handles: partitioning, LUKS, BTRFS, GRUB, chroot, networking, users
-   - Mixed sync/async code
-   - God file anti-pattern
+The output directory contained only the captured build log after this failure. No fresh stage4, SquashFS, QCOW2, or ISO artifact was produced, so there are no Task 14 SHA-256 artifact checksums to record. Historical or stale artifacts were not substituted.
 
-6. **Commit History Churn**
-   - 310 total commits
-   - 149 are fix commits (48% fix rate)
-   - 90 commits GRUB/boot related (29%)
-   - 68 commits bind mounts/overlay (22%)
-   - Indicates instability, not progress
+The following downstream checks were not run because Task 14 requires stopping after an infrastructure blocker:
 
----
+- `./tests/run-iso-tests.sh`
+- `sudo ./build-system/catalyst/stages/stage8-vm-test.sh`
+- Unencrypted and encrypted VM boot, login, `systemd-logind`, COSMIC greeter, and networking checks
+- Checksummed A/B update, reboot, health and active-slot checks, rollback, and incorrect-digest preservation in a disposable VM
 
-## 🎯 Path to MVP (Minimum Viable Product)
+There is no new VM console evidence and no disposable image certification pass to claim.
 
-To become a real Linux distribution, the project needs:
+## Installer behavior verified in source and tests
 
-### Phase 1: Establish Truth (Done)
-- [x] Create honest STATUS.md (this document)
-- [x] Update README.md and build-system/README.md to reflect actual status
-- [ ] Mark PLANS_OVERVIEW.md as aspirational
-- [ ] Archive or tag aspirational specs
+Rust installer tests cover:
 
-### Phase 2: Bootable Base System (Done) / Bootable ISO (Next)
-- [x] Test Catalyst stage4 spec
-- [x] Build bootable unencrypted and encrypted QCOW2 images
-- [x] Verify images reach login prompt with `systemd-logind` active
-- [ ] Build ISO-hybrid image from the SquashFS
-- [ ] Test installer on real hardware
+- Overflow-safe human-readable size parsing and whole-disk-only target validation.
+- Checked external command failures and safe path validation.
+- LUKS key-file creation, cleanup, wipe failures, and retry behavior.
+- Local image checksum requirements and the explicit development-only unverified override.
+- Remote `Manifest.toml` parsing, including mandatory valid `sha256` values in selected version entries.
+- CLI-over-TOML precedence and checksum/override conflict rejection.
+- Local and remote image staging and verification before partitioning.
+- Download replacement, interruption, digest mismatch, timeout, and staging cleanup behavior.
 
-### Phase 3: Future AI Package Agent (Optional)
-- [ ] Spec a real Portage optimization agent when the base system is stable
-- [ ] Do not add placeholder code; build from a clean spec
+Local verified invocation:
 
-### Phase 4: Refactor Installer (Weeks 3-7)
-- [x] Split 3,581-line monolith into modules
-- [ ] Add integration tests
-- [ ] Fix sync/async mixing
-- [ ] Reduce fix commit rate
+```bash
+installer --image /path/to/regicide-cosmic.img --checksum <64-hex-digest> /dev/sdX
+```
 
-### Phase 5: Documentation Audit (Done)
-- [x] Mark all aspirational docs
-- [x] Test Handbook procedures
-- [x] Remove fiction from README
+Remote metadata and reachability requests use total deadlines. Image downloads use connection and stalled-response/chunk deadlines, but no total body deadline, so a healthy slow download can continue. Failed downloads preserve an existing destination where applicable, and preflight failures occur before partitioning.
 
-**Total MVP Timeline**: 10-14 weeks with focused effort
+`--allow-unverified` is development-only and must not be presented as the normal production path.
 
----
+## Image update behavior verified in source and tests
 
-## 📈 Metrics
+Normal tarball installation requires an explicit digest:
 
-| Metric | Value |
-|--------|-------|
-| Total Commits | 310 |
-| Fix Commits | 149 (48%) |
-| GRUB/Boot Commits | 90 (29%) |
-| Bind Mount Commits | 68 (22%) |
-| Primary Contributor | 208/310 commits (67%) |
-| Lines of Rust Code | ~6,000+ |
-| Working Components | 2 of 8 claimed |
-| Test Coverage | BtrMind good, rest minimal |
+```bash
+regicide-image install /path/to/image.tar.xz --checksum <64-hex-digest>
+```
 
----
+The explicit development-only alternative is:
 
-## 🔍 Risk Assessment
+```bash
+regicide-image install /path/to/image.tar.xz --allow-unverified
+```
 
-| Risk | Severity | Mitigation |
-|------|----------|------------|
-| No bootable OS | **Critical** | ✅ Bootable QCOW2 images verified; build ISO next |
-| Documentation fiction | **High** | ✅ README and build-system README updated |
-| Installer unmaintainable | **High** | Refactor into modules |
-| COSMIC overlay empty | **High** | Populate with real ebuilds from fsvm88/cosmic-overlay |
-| Single contributor | **Medium** | Reduce scope to match capacity |
-| Commit churn | **Medium** | Comprehensive tests before commits |
+The extraction path rejects absolute paths, traversal, special files, unsafe links, and destination escapes. It extracts with numeric owners into staging on the destination Btrfs filesystem, then transactionally hands off entries. Handoff errors trigger rollback, and incomplete rollback retains the recovery backup. These source tests do not certify update and rollback on a newly built OS image.
 
----
+## BtrMind behavior verified in source and tests
 
-## 💡 Recommendations
+The installed binary and runtime configuration paths are `/usr/bin/btrmind` and `/etc/btrmind/config.toml`. The source template `config/btrmind.toml` is installed under the runtime name `config.toml`. Repository builds use `.cargo-targets/target/release/btrmind`; `install.sh` derives the repository root from its own location before building and uses absolute source paths for the binary, configuration, and service unit.
 
-### Immediate (This Week)
-1. **Stop claiming 85% complete** - It's damaging credibility ✅ README/STATUS updated
-2. **Update all docs** to reflect actual status ✅ README and build-system README updated with verified commands
-3. **Populate COSMIC overlay** - Add real ebuilds so `cosmic-greeter` can be installed and start on boot
+The shipped TOML sets `dry_run = true`, and the systemd unit runs as the unprivileged `btrmind` user with:
 
-### Short-term (Next Month)
-1. **Build bootable ISO** - Hybrid ISO from the existing SquashFS
-2. **Refactor installer** - Split the monolith
+```bash
+btrmind --dry-run --config /etc/btrmind/config.toml run
+```
 
-### Long-term (Next Quarter)
-1. **Working ISO** - Downloadable from GitHub releases
-2. **Stable installer** - >95% success rate on tested hardware
-3. **COSMIC Desktop** - Greeter, session, and theming actually installed and launched
-4. **Real AI integration** - BtrMind + future package agent built from a clean spec
-5. **Community** - Contributors need honest onboarding
+Thus the service is monitor-only by default. Dry-run skips action execution and learning updates. Real cleanup requires `dry_run = false`, reviewed enabled actions, and explicit root invocation:
 
----
+```bash
+sudo btrmind --config /etc/btrmind/config.toml cleanup
+```
 
-## 📝 Notes
+BtrMind system commands use asynchronous subprocesses with deadlines. Timed-out children are terminated, and command or action failures are propagated rather than reported as successful cleanup.
 
-- **ARCHITECTURE_ANALYSIS.md** contains the most honest assessment
-- **BtrMind is the crown jewel** - well-built, tested, documented
-- **The installer works** but is a maintenance nightmare
-- **The build system works** - unencrypted and encrypted QCOW2 images build and boot
-- **COSMIC is the next blocker** - greeter is enabled, but ebuilds are missing
+## Certification still required
 
----
+### Task 14: disposable OS-image certification
 
-*This document is the single source of truth for RegicideOS project status.*
-*Updated: June 30, 2026*
+Task 14 is blocked before the image build by the missing Docker daemon socket documented above. No fresh current-source OS artifacts were built or exercised. The following remain unverified:
+
+- Stage4, SquashFS, QCOW2, and ISO build completion with recorded SHA256 digests.
+- ISO safety test execution for this task and disposable unencrypted and encrypted VM boot checks, including login, `systemd-logind`, COSMIC greeter, and networking.
+- Checksummed A/B image installation, reboot into the standby slot, system health and active-slot verification, rollback, and incorrect-digest non-modification checks in a disposable VM.
+
+Certification can resume with the same requested commands after a reachable rootful container runtime is provided. Infrastructure availability must be demonstrated by a successful Dagger connection and build, not inferred from the preliminary runtime script alone.
+
+### Bare metal
+
+Bare-metal installer certification is unverified. No real hardware installation, hardware compatibility matrix, or installation success rate is claimed. Source tests, mocked safety tests, and historical VM boots are not substitutes for this evidence.
+
+## Release statement
+
+RegicideOS has passed the complete Task 13 source gate and has an implemented ISO-capable build pipeline and populated COSMIC overlay. Task 14 was attempted on November 22, 2026, but is explicitly blocked before image creation because Dagger cannot connect to a rootful container runtime at `/var/run/docker.sock`. Full production readiness and disposable OS-image certification remain unclaimed. Bare-metal evidence remains a separate requirement even after disposable image certification.

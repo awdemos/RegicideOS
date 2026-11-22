@@ -25,6 +25,8 @@ pub struct Config {
     pub username: String,
     pub applications: String,
     pub image_path: Option<String>,
+    pub checksum: Option<String>,
+    pub allow_unverified: bool,
 }
 
 pub fn check_username(username: &str) -> bool {
@@ -56,7 +58,9 @@ pub fn human_to_bytes(size: &str) -> Result<u64> {
         _ => bail!("Invalid size unit: {}", unit),
     };
 
-    Ok(number * multiplier)
+    number
+        .checked_mul(multiplier)
+        .ok_or_else(|| anyhow::anyhow!("Size exceeds supported range"))
 }
 
 pub fn is_efi() -> bool {
@@ -142,6 +146,11 @@ mod tests {
     }
 
     #[test]
+    fn test_human_to_bytes_rejects_overflow() {
+        assert!(human_to_bytes(&format!("{}P", u64::MAX)).is_err());
+    }
+
+    #[test]
     fn test_get_fs() {
         let filesystems = get_fs();
         assert!(filesystems.contains(&"btrfs".to_string()));
@@ -200,6 +209,8 @@ mod tests {
             username: "testuser".to_string(),
             applications: "recommended".to_string(),
             image_path: None,
+            checksum: None,
+            allow_unverified: false,
         };
 
         assert_eq!(config.drive, "/dev/sda");
@@ -229,6 +240,8 @@ mod integration_tests {
             username: "user".to_string(),
             applications: "recommended".to_string(),
             image_path: None,
+            checksum: None,
+            allow_unverified: false,
         };
 
         // This would be the ideal config for RegicideOS

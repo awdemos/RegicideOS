@@ -154,13 +154,14 @@ class BootEntryTests(unittest.TestCase):
             boot_entry.sync_entries()
         mock_editenv.assert_not_called()
 
-    def test_sync_entries_discovers_both_slots(self):
+    @mock.patch.object(boot_entry, "_grub_editenv")
+    def test_sync_entries_discovers_both_slots(self, mock_editenv):
         root_ab.write_active_slot("b")
         self._make_slot_boot_dir("a", "vmlinuz-a", "initramfs-a.img")
         self._make_slot_boot_dir("b", "vmlinuz-b", "initramfs-b.img")
         boot_entry.ensure_grub_cfg()
-        # Real discovery; should not raise.
         boot_entry.sync_entries()
+        mock_editenv.assert_called_once_with(["set", "regicide_slot=b"])
 
     def test_read_slot_from_grubenv_missing_returns_none(self):
         self.assertIsNone(boot_entry.read_slot_from_grubenv())

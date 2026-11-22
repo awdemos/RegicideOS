@@ -16,17 +16,20 @@ def cmd_fetch(args: argparse.Namespace) -> None:
 
 def cmd_install(args: argparse.Namespace) -> None:
     path = validation.safe_path(args.path, must_exist=True)
-    if args.checksum:
-        image.verify_sha256(path, args.checksum)
-    else:
-        rc.warn("No --checksum provided; installing an UNVERIFIED image.")
     roots_mount = validation.safe_path(args.roots_mount, must_be_absolute=True)
-    if args.ab:
-        from regicide_update import boot_entry
-        slot = boot_entry.install_and_sync(path)
-        rc.info(f"A/B root update staged in slot {slot}; reboot to boot into it.")
-    else:
-        image.install_tarball(path, str(roots_mount), args.reseed)
+    with image._staged_image(path) as staged_path:
+        if args.checksum is not None:
+            image.verify_sha256(staged_path, args.checksum)
+        elif args.allow_unverified:
+            rc.warn("Installing an UNVERIFIED image via explicit development override.")
+        else:
+            rc.die("Image verification requires --checksum or --allow-unverified.")
+        if args.ab:
+            from regicide_update import boot_entry
+            slot = boot_entry.install_and_sync(staged_path)
+            rc.info(f"A/B root update staged in slot {slot}; reboot to boot into it.")
+        else:
+            image.install_tarball(staged_path, str(roots_mount), args.reseed)
 
 
 def cmd_verify(args: argparse.Namespace) -> None:
@@ -57,8 +60,12 @@ def main() -> None:
         default=True,
         help="Run seed-overlays.sh after extraction (use --no-reseed to skip)",
     )
-    install.add_argument(
-        "--checksum", help="Expected SHA256 of the image; verified before install"
+    verification = install.add_mutually_exclusive_group(required=True)
+    verification.add_argument("--checksum", help="Expected SHA256 of the image")
+    verification.add_argument(
+        "--allow-unverified",
+        action="store_true",
+        help="Development only: install without image verification",
     )
     install.add_argument(
         "--ab", action="store_true", help="Install into the inactive A/B root slot"
