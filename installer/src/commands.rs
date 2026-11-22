@@ -13,6 +13,20 @@ pub fn run_cmd(program: &str, args: &[&str]) -> Result<Output> {
         .with_context(|| format!("Failed to spawn {program}"))
 }
 
+pub fn run_cmd_checked(program: &str, args: &[&str]) -> Result<Output> {
+    let output = run_cmd(program, args)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "{} failed ({}): {}",
+            program,
+            output.status,
+            crate::logging::sanitize_error_message(&stderr)
+        );
+    }
+    Ok(output)
+}
+
 /// Run a command and return its stdout as a string, failing on non-zero exit.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn run_cmd_output(program: &str, args: &[&str]) -> Result<String> {
@@ -135,4 +149,24 @@ pub fn mkfs_args(program: &str, device: &str, label: Option<&str>) -> Vec<String
     }
     args.push(device.to_string());
     args
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_command_rejects_nonzero_exit() {
+        let error = run_cmd_checked("sh", &["-c", "printf failure >&2; exit 23"])
+            .expect_err("non-zero exit must fail");
+        assert!(error.to_string().contains("failure"));
+        assert!(error.to_string().contains("23"));
+    }
+
+    #[test]
+    fn checked_command_returns_success_output() {
+        let output = run_cmd_checked("sh", &["-c", "printf ok"]).unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"ok");
+    }
 }

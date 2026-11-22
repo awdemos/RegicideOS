@@ -6,7 +6,7 @@ use std::path::Path;
 use tracing::{debug, info, warn};
 
 use crate::actions::Action;
-use crate::config::LearningConfig;
+use crate::config::{atomic_write, LearningConfig};
 use crate::SystemMetrics;
 
 #[allow(dead_code)]
@@ -176,17 +176,19 @@ impl ReinforcementLearner {
             self.action_history.remove(0);
         }
 
-        self.step_count += 1;
+        self.step_count = self.step_count.saturating_add(1);
 
         // Decay epsilon
-        self.epsilon =
-            (self.config.exploration_rate * 0.995_f64.powi(self.step_count as i32)).max(0.01);
+        let decay_exponent = i32::try_from(self.step_count).unwrap_or(i32::MAX);
+        self.epsilon = (self.config.exploration_rate * 0.995_f64.powi(decay_exponent)).max(0.01);
 
         // Update action success rates based on reward
         self.update_success_rates(action, reward);
 
         // Save model periodically
-        if self.step_count.is_multiple_of(100) {
+        // Rust 1.70 does not provide usize::is_multiple_of.
+        #[allow(clippy::manual_is_multiple_of)]
+        if self.step_count % 100 == 0 {
             if let Err(e) = self.save_model() {
                 warn!("Failed to save model: {}", e);
             }
@@ -257,11 +259,6 @@ impl ReinforcementLearner {
     fn save_model(&self) -> Result<()> {
         let model_info_path = self._model_info_path();
 
-        // Create parent directory if it doesn't exist
-        if let Some(parent) = model_info_path.parent() {
-            std::fs::create_dir_all(parent).context("Failed to create model directory")?;
-        }
-
         // Save model state information including success rates
         let model_info = ModelInfo {
             step_count: self.step_count,
@@ -273,7 +270,7 @@ impl ReinforcementLearner {
         let serialized =
             serde_json::to_string_pretty(&model_info).context("Failed to serialize model info")?;
 
-        std::fs::write(&model_info_path, serialized).context("Failed to write model info")?;
+        atomic_write(&model_info_path, &serialized).context("Failed to write model info")?;
 
         debug!("Model saved to {}", model_info_path.display());
         Ok(())
@@ -291,6 +288,19 @@ impl ReinforcementLearner {
 
         let model_info: ModelInfo =
             serde_json::from_str(&content).context("Failed to deserialize model info")?;
+
+        if model_info.action_success_rates.len() != Action::action_count() {
+            anyhow::bail!("Model action-success vector has invalid length");
+        }
+        if !model_info.epsilon.is_finite()
+            || !(0.0..=1.0).contains(&model_info.epsilon)
+            || model_info
+                .action_success_rates
+                .iter()
+                .any(|rate| !rate.is_finite() || !(0.0..=1.0).contains(rate))
+        {
+            anyhow::bail!("Model contains invalid learning values");
+        }
 
         self.step_count = model_info.step_count;
         self.epsilon = model_info.epsilon;
@@ -452,6 +462,61 @@ mod tests {
     }
 
     #[test]
+    fn test_learning_update_saturates_large_step_count() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let config = LearningConfig {
+            model_path: tmpdir
+                .path()
+                .join("model.safetensors")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            ..create_test_config()
+        };
+        let mut learner = ReinforcementLearner::new(&config).unwrap();
+        learner.step_count = usize::MAX;
+
+        learner
+            .update(
+                &State::from_metrics(&create_test_metrics(90.0)),
+                Action::DeleteTempFiles,
+                10.0,
+                &State::from_metrics(&create_test_metrics(85.0)),
+            )
+            .unwrap();
+
+        assert_eq!(learner.step_count, usize::MAX);
+    }
+
+    #[test]
+    fn test_learning_update_clamps_large_step_count_decay_exponent() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let config = LearningConfig {
+            model_path: tmpdir
+                .path()
+                .join("model.safetensors")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            ..create_test_config()
+        };
+        let mut learner = ReinforcementLearner::new(&config).unwrap();
+        learner.step_count = (i32::MAX as usize).saturating_add(1);
+
+        learner
+            .update(
+                &State::from_metrics(&create_test_metrics(90.0)),
+                Action::DeleteTempFiles,
+                10.0,
+                &State::from_metrics(&create_test_metrics(85.0)),
+            )
+            .unwrap();
+
+        assert!(learner.epsilon.is_finite());
+        assert_eq!(learner.epsilon, 0.01);
+    }
+
+    #[test]
     fn test_state_improvement_calculation() {
         let config = create_test_config();
         let learner = ReinforcementLearner::new(&config).unwrap();
@@ -478,6 +543,64 @@ mod tests {
         let stats = learner.get_learning_stats();
         assert_eq!(stats.average_reward, 5.0);
         assert!(!stats.has_trained_model);
+    }
+
+    #[test]
+    fn test_load_model_rejects_invalid_state() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let config = LearningConfig {
+            model_path: tmpdir
+                .path()
+                .join("model.safetensors")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            ..create_test_config()
+        };
+        let mut learner = ReinforcementLearner::new(&config).unwrap();
+        let invalid_documents = [
+            r#"{"step_count":1,"epsilon":0.1,"buffer_size":0,"action_success_rates":[0.1,0.2,0.3,0.4]}"#,
+            r#"{"step_count":1,"epsilon":2.0,"buffer_size":0,"action_success_rates":[0.1,0.2,0.3,0.4,0.5]}"#,
+        ];
+        let original_step_count = learner.step_count;
+        let original_epsilon = learner.epsilon;
+        let original_success_rates = learner.action_success_rates.clone();
+        for document in invalid_documents {
+            std::fs::write(learner._model_info_path(), document).unwrap();
+            assert!(learner.load_model().is_err());
+            assert_eq!(learner.step_count, original_step_count);
+            assert_eq!(learner.epsilon, original_epsilon);
+            assert_eq!(learner.action_success_rates, original_success_rates);
+        }
+    }
+
+    #[test]
+    fn test_load_model_rejects_invalid_success_rates() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let config = LearningConfig {
+            model_path: tmpdir
+                .path()
+                .join("model.safetensors")
+                .to_str()
+                .unwrap()
+                .to_owned(),
+            ..create_test_config()
+        };
+        let mut learner = ReinforcementLearner::new(&config).unwrap();
+        let invalid_documents = [
+            r#"{"step_count":1,"epsilon":0.1,"buffer_size":0,"action_success_rates":[-0.1,0.2,0.3,0.4,0.5]}"#,
+            r#"{"step_count":1,"epsilon":0.1,"buffer_size":0,"action_success_rates":[0.1,0.2,0.3,0.4,1.1]}"#,
+        ];
+        let original_step_count = learner.step_count;
+        let original_epsilon = learner.epsilon;
+        let original_success_rates = learner.action_success_rates.clone();
+        for document in invalid_documents {
+            std::fs::write(learner._model_info_path(), document).unwrap();
+            assert!(learner.load_model().is_err());
+            assert_eq!(learner.step_count, original_step_count);
+            assert_eq!(learner.epsilon, original_epsilon);
+            assert_eq!(learner.action_success_rates, original_success_rates);
+        }
     }
 
     #[test]
