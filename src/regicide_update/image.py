@@ -5,10 +5,12 @@ import hashlib
 import http.client
 import os
 import re
+import shutil
+import tarfile
 import tempfile
 import urllib.error
 import urllib.request
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from regicide_update import common as rc
 from regicide_update import validation
 
@@ -117,13 +119,169 @@ def verify_sha256(image: Path, expected: str) -> bool:
     return True
 
 
+def _validate_archive_member(
+    member: tarfile.TarInfo,
+    destination: Path,
+    archive_symlinks: set[str],
+    excluded_names: set[str],
+) -> None:
+    member_path = PurePosixPath(member.name)
+    if member_path.is_absolute():
+        raise tarfile.AbsolutePathError(member)
+    if ".." in member_path.parts:
+        raise tarfile.OutsideDestinationError(member, str(destination / member_path))
+    if member_path.parts and member_path.parts[0] in excluded_names:
+        raise tarfile.OutsideDestinationError(member, str(destination / member_path))
+    if not (member.isreg() or member.isdir() or member.issym() or member.islnk()):
+        raise tarfile.SpecialFileError(member)
+
+    for parent in member_path.parents:
+        if parent == PurePosixPath("."):
+            continue
+        if str(parent) in archive_symlinks or (destination / parent).is_symlink():
+            raise tarfile.OutsideDestinationError(member, str(destination / parent))
+
+    target = (destination / member_path).resolve()
+    try:
+        relative_target = target.relative_to(destination)
+    except ValueError as e:
+        raise tarfile.OutsideDestinationError(member, str(target)) from e
+    if relative_target.parts and relative_target.parts[0] in excluded_names:
+        raise tarfile.OutsideDestinationError(member, str(target))
+
+    if member.islnk() or member.issym():
+        base = destination / member_path.parent if member.issym() else destination
+        target = (base / member.linkname).resolve()
+        try:
+            relative_target = target.relative_to(destination)
+        except ValueError as e:
+            raise tarfile.LinkOutsideDestinationError(member, str(target)) from e
+        if relative_target.parts and relative_target.parts[0] in excluded_names:
+            raise tarfile.LinkOutsideDestinationError(member, str(target))
+
+
+class _HandoffError(OSError):
+    def __init__(self, message: str, rollback_complete: bool):
+        super().__init__(message)
+        self.rollback_complete = rollback_complete
+
+
+def _restore_root_metadata(roots_path: Path, metadata: os.stat_result) -> None:
+    os.chown(roots_path, metadata.st_uid, metadata.st_gid)
+    os.chmod(roots_path, metadata.st_mode & 0o7777)
+    os.utime(roots_path, ns=(metadata.st_atime_ns, metadata.st_mtime_ns))
+
+
+def _handoff_staged_entries(
+    staging_path: Path, backup_path: Path, roots_path: Path, metadata: os.stat_result
+) -> None:
+    container_names = {staging_path.name, backup_path.name}
+    with os.scandir(roots_path) as entries:
+        original_names = [entry.name for entry in entries if entry.name not in container_names]
+    with os.scandir(staging_path) as entries:
+        staged_names = [entry.name for entry in entries]
+    moved_originals: list[str] = []
+    installed: list[str] = []
+    try:
+        for name in original_names:
+            os.rename(roots_path / name, backup_path / name)
+            moved_originals.append(name)
+        for name in staged_names:
+            os.rename(staging_path / name, roots_path / name)
+            installed.append(name)
+        _restore_root_metadata(roots_path, metadata)
+    except OSError as primary_error:
+        rollback_errors: list[str] = []
+        for name in reversed(installed):
+            installed_path = roots_path / name
+            try:
+                if not os.path.lexists(installed_path):
+                    continue
+                if installed_path.is_dir() and not installed_path.is_symlink():
+                    shutil.rmtree(installed_path)
+                else:
+                    installed_path.unlink()
+            except OSError as e:
+                rollback_errors.append(f"remove {installed_path}: {e}")
+        for name in reversed(moved_originals):
+            try:
+                os.rename(backup_path / name, roots_path / name)
+            except OSError as e:
+                rollback_errors.append(f"restore {name}: {e}")
+        try:
+            _restore_root_metadata(roots_path, metadata)
+        except OSError as e:
+            rollback_errors.append(f"restore root metadata: {e}")
+        message = str(primary_error)
+        rollback_complete = not rollback_errors
+        if rollback_errors:
+            message += "; rollback errors: " + "; ".join(rollback_errors)
+            message += f"; recovery backup retained at {backup_path}"
+        raise _HandoffError(message, rollback_complete) from primary_error
+
+
 def install_tarball(image: Path, roots_mount: str, reseed: bool = True) -> None:
     roots_path = validation.safe_path(roots_mount, must_be_absolute=True)
     if not rc.is_btrfs(str(roots_path)):
         rc.die(f"{roots_path} is not a btrfs filesystem")
+    root_metadata = roots_path.stat()
     rc.info(f"Extracting {image} into {roots_path}")
-    flags = ["-x", "-p", "-J", "-f"] if str(image).endswith(".xz") else ["-x", "-p", "-f"]
-    rc.execute("tar", ["-C", str(roots_path), *flags, str(image)])
+    try:
+        # Internal containers keep every rename within the destination Btrfs subvolume.
+        with tempfile.TemporaryDirectory(
+            prefix=".regicide-image-", dir=roots_path
+        ) as staging:
+            staging_path = Path(staging)
+            backup_path = Path(
+                tempfile.mkdtemp(prefix=".regicide-backup-", dir=roots_path)
+            )
+            container_names = {staging_path.name, backup_path.name}
+            try:
+                with tarfile.open(image, mode="r:*") as archive:
+                    members = archive.getmembers()
+                    archive_symlinks = {
+                        str(PurePosixPath(member.name))
+                        for member in members
+                        if member.issym()
+                    }
+                    for member in members:
+                        _validate_archive_member(
+                            member, roots_path, archive_symlinks, container_names
+                        )
+
+                    def containment_filter(member: tarfile.TarInfo, dest_path: str):
+                        destination = Path(dest_path).resolve()
+                        _validate_archive_member(
+                            member, destination, archive_symlinks, container_names
+                        )
+                        return member
+
+                    archive.extractall(
+                        staging_path, numeric_owner=True, filter=containment_filter
+                    )
+                _handoff_staged_entries(
+                    staging_path, backup_path, roots_path, root_metadata
+                )
+            except _HandoffError as e:
+                if e.rollback_complete:
+                    shutil.rmtree(backup_path)
+                raise
+            except (tarfile.TarError, OSError):
+                shutil.rmtree(backup_path)
+                raise
+            else:
+                shutil.rmtree(backup_path)
+    except (tarfile.TarError, OSError) as e:
+        message = str(e)
+        try:
+            _restore_root_metadata(roots_path, root_metadata)
+        except OSError as cleanup_error:
+            message += f"; failed to restore root metadata after cleanup: {cleanup_error}"
+        rc.die(f"Failed to extract {image} safely: {message}")
+    try:
+        _restore_root_metadata(roots_path, root_metadata)
+    except OSError as e:
+        rc.die(f"Failed to restore {roots_path} metadata after installation: {e}")
     if reseed:
         seed_script = os.path.join(
             str(roots_path), "usr", "lib", "regicide-update", "seed-overlays.sh"
