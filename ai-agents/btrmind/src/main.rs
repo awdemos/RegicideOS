@@ -11,6 +11,7 @@ mod actions;
 mod btrfs;
 mod config;
 mod learning;
+mod process;
 
 use actions::{Action, ActionExecutor};
 use btrfs::BtrfsMonitor;
@@ -66,8 +67,8 @@ pub struct BtrMindAgent {
 }
 
 impl BtrMindAgent {
-    pub fn new(config: Config) -> Result<Self> {
-        let monitor = BtrfsMonitor::new(&config.monitoring.target_path)?;
+    pub async fn new(config: Config) -> Result<Self> {
+        let monitor = BtrfsMonitor::new(&config.monitoring.target_path).await?;
         let learner = ReinforcementLearner::new(&config.learning)?;
         let executor = ActionExecutor::new(config.actions.clone(), config.dry_run);
 
@@ -308,7 +309,7 @@ async fn main() -> Result<()> {
         ensure_action_privileges(config.dry_run, actions_enabled, running_as_root())?;
     }
 
-    let mut agent = BtrMindAgent::new(config)?;
+    let mut agent = BtrMindAgent::new(config).await?;
 
     match cli.command {
         Some(Commands::Run) | None => {
