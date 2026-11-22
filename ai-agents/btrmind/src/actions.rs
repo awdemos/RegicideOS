@@ -180,13 +180,10 @@ impl ActionExecutor {
 
     /// Delete files under `path` older than `days` using a fixed argv array.
     async fn find_delete_older_than(path: &str, days: u32) -> Result<()> {
-        let days = days.to_string();
-        let output = command(
-            "find",
-            &[path, "-type", "f", "-atime", "+", &days, "-delete"],
-        )
-        .await
-        .context("Failed to run find for temp cleanup")?;
+        let age = format!("+{days}");
+        let output = command("find", &[path, "-type", "f", "-atime", &age, "-delete"])
+            .await
+            .context("Failed to run find for temp cleanup")?;
 
         if !output.status.success() {
             bail!(
@@ -743,6 +740,22 @@ mod tests {
 
         assert!(!result.success);
         assert!(result.message.contains("Failed to clean"));
+    }
+
+    #[tokio::test]
+    async fn temp_cleanup_accepts_gnu_find_age_syntax() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let harmless = directory.path().join("harmless");
+        std::fs::write(&harmless, b"test data")?;
+        let path = directory
+            .path()
+            .to_str()
+            .expect("temporary directory path must be UTF-8");
+
+        ActionExecutor::find_delete_older_than(path, 7).await?;
+
+        assert!(harmless.exists());
+        Ok(())
     }
 
     #[tokio::test]

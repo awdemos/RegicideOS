@@ -8,9 +8,9 @@
 
 | Component | Current source status | Verified evidence | Remaining certification boundary |
 |-----------|-----------------------|-------------------|----------------------------------|
-| Rust installer | Modular implementation with orchestrated install flow in `main.rs` and separate library, command, validation, filesystem, and logging modules | 50 Rust tests pass; 17 active Python installer tests pass | No current bare-metal installation evidence |
-| Image update tools | Mandatory install verification choice, atomic downloads, contained numeric-owner archive extraction, staged transactional handoff | Covered by the complete Python suite | Disposable VM update, rollback, and negative-digest checks pending |
-| BtrMind | Monitoring and optional cleanup with validated configuration, async subprocess deadlines, and explicit privilege checks | 39 Rust tests pass; Python BtrMind tests included below | No service or destructive-action certification on an OS image |
+| Rust installer | Modular implementation with orchestrated install flow in `main.rs` and separate library, command, validation, filesystem, and logging modules | 52 Rust tests pass; 17 active Python installer tests pass | No current bare-metal installation evidence |
+| Image update tools | Mandatory install verification choice, private staged input bytes, atomic downloads, contained numeric-owner archive extraction, staged transactional handoff | Covered by the complete Python suite | Disposable VM update, rollback, and negative-digest checks pending |
+| BtrMind | Monitoring and optional cleanup with validated configuration, async subprocess deadlines, explicit privilege checks, and Rust 1.70-compatible source | 40 Rust tests pass; Python BtrMind tests included below | No service or destructive-action certification on an OS image |
 | Build pipeline | Catalyst/Dagger sources support stage4, SquashFS, QCOW2, and live ISO artifacts | ISO pipeline and asset tests included below | Task 14 build blocked by missing `/var/run/docker.sock`; fresh artifacts, checksums, and boot checks remain unverified |
 | COSMIC desktop | `build-system/catalyst/cosmic-overlay/` is populated with COSMIC and dependency ebuilds; finalization enables the greeter | Source overlay and pipeline are present | Fresh COSMIC image and greeter verification blocked with the Task 14 image build |
 | AI package agent | Not implemented | No current implementation | Future work |
@@ -24,10 +24,10 @@ Commands were run from the repository root on November 22, 2026.
 | Command | Result |
 |---------|--------|
 | `cargo fmt --all -- --check` | Passed after `cargo fmt --all` formatted the new safe-path test call |
-| `cargo clippy --workspace --all-targets -- -D warnings` | Passed with no warnings |
-| `cargo test --workspace` | Passed twice during the initial gate and again after the configuration-level regression amendment: 89 passed, 0 failed on each run, comprising 50 installer tests and 39 BtrMind tests |
+| `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Passed with no warnings |
+| `cargo test --workspace` | Passed after the final source fixes: 92 passed, 0 failed, comprising 52 installer tests and 40 BtrMind tests |
 | `cargo test -p installer --bin installer tests_main::staged_root_image_log_matches_verification -- --exact` | Passed with local unverified, local checksummed, and remote `Config` cases exercising the production message predicate |
-| `uv run --extra dev python -m pytest` | 248 passed, 0 failed, 3 skipped |
+| `uv run --extra dev python -m pytest` | 251 passed, 0 failed, 3 skipped after the final source fixes |
 | `cargo build --workspace --release` | Passed; release binaries were written under `.cargo-targets/target/release/` |
 | `.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml config` | Passed; configuration loaded successfully |
 | `.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml cleanup` | Passed without destructive actions |
@@ -37,6 +37,12 @@ Commands were run from the repository root on November 22, 2026.
 | `uv run --extra dev python -m pytest -rs` | Confirmed 248 passed, 0 failed, and the same 3 explicitly justified skips |
 
 Before the fix, the focused three-test parallel loop failed on run 24 of 30, and the new 100-iteration concurrent regression failed with `No such file or directory` and a failed safe-path assertion. The three tests previously shared `/tmp/test_base_<process-id>` and removed one another's directory. They now use distinct randomized directories with drop-based cleanup, while retaining their original assertions. The regression and all complete workspace runs pass after the fix. A configuration-level regression passes local unverified, local checksummed, and remote `Config` values through the production message helper. It verifies that local image staging without a checksum and with explicit `allow_unverified` logs `UNVERIFIED`, while local checksummed and remote staging retain the verified message. The configuration-based test initially failed against the previous boolean helper with three `E0308` argument errors, then passed after the helper accepted `&Config` with the production predicate unchanged.
+
+## Final independent source review fixes
+
+Focused regressions were run before each fix. The direct and A/B image-install tests both failed because the terminal installer received replacement bytes after checksum verification. They now prove that verification and installation use the same staged original bytes from a 0700 temporary directory under `/var/tmp`, with a 0600 input copy and cleanup after installation. The BtrMind real-temporary-directory cleanup test failed with GNU `find` reporting `invalid argument '+' to '-atime'`; it now passes with the combined `+7` argument, and the nonexistent-path failure test remains green. The installer preflight registration test initially did not compile because no per-call registration existed; it now observes registered staging while a real HTTP body download is paused, then verifies success transfer and cleanup. A separate cancellation regression pauses a loopback download after partial bytes arrive, aborts and joins preflight, yields, and verifies removal of the registered directory and partial file while preserving the original image. It failed with `cancelled staging directory was retained` when drop cleanup was disabled, then passed after the guard was restored. The Rust 1.70 compatibility regression failed on the missing remainder idiom and now passes with `self.step_count % 100 == 0`.
+
+Rust preflight staging is registered immediately after directory creation. A drop guard removes it on ordinary errors or future cancellation, success transfers the staged image while retaining signal-visible registration, and normal installer cleanup remains unchanged. These are source and test results only. They do not alter the Task 14 Docker blocker or certify OS, VM, or bare-metal behavior.
 
 The complete Python suite's skips are explicit environment or optional-dependency boundaries:
 
