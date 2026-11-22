@@ -1,145 +1,58 @@
-# RegicideOS BtrMind Configuration
-# AI-powered BTRFS storage optimization
+# BtrMind Configuration File
+# AI-powered BTRFS storage monitoring and optimization
 
 [monitoring]
-# Target filesystem to monitor
+# Path to monitor for BTRFS usage
 target_path = "/"
 
-# Monitoring interval in seconds (60 = 1 minute)
+# How often to collect metrics (seconds)
 poll_interval = 60
 
-# Enable detailed logging
-verbose_logging = true
-
-# Metrics collection settings
-collect_fragmentation = true
-collect_metadata = true
-collect_compression_stats = true
+# Window for trend analysis (hours)
+trend_analysis_window = 24
 
 [thresholds]
-# Warning level (yellow alert)
-warning_level = 75.0
-
-# Critical level (orange alert)
-critical_level = 85.0
-
-# Emergency level (red alert - immediate action)
-emergency_level = 95.0
-
-[learning]
-# Reinforcement learning configuration
-exploration_rate = 0.1
-learning_rate = 0.01
-discount_factor = 0.95
-
-# Experience buffer size
-buffer_size = 10000
-
-# Model update frequency (in monitoring cycles)
-model_update_frequency = 100
-
-# Enable continual learning
-continual_learning = true
+# Disk usage percentage thresholds
+warning_level = 85.0    # Start monitoring more closely
+critical_level = 95.0   # Begin aggressive cleanup
+emergency_level = 98.0  # Emergency actions
 
 [actions]
-# Available cleanup actions and their configurations
-enable_temp_cleanup = true
-enable_log_cleanup = true
-enable_snapshot_cleanup = true
-enable_balance_operations = true
+# Enable/disable specific cleanup actions
 enable_compression = true
+enable_balance = true
+enable_snapshot_cleanup = true
+enable_temp_cleanup = true
 
-# Action timeouts (in seconds)
-action_timeout = 300
+# Paths to clean during temp cleanup
+temp_paths = [
+    "/tmp",
+    "/var/tmp",
+    "/var/cache",
+    "/home/*/.cache"
+]
 
-# Retry configuration
-max_retries = 3
-retry_delay = 5
+# Number of snapshots to keep
+snapshot_keep_count = 10
 
-[storage]
-# AI model storage location
-model_path = "/var/lib/btrmind/model.json"
+[learning]
+# Path to store the AI model
+model_path = "/var/lib/btrmind/model.safetensors"
 
-# Learning data storage
-data_path = "/var/lib/btrmind/data/"
+# How often to update the model (seconds)
+model_update_interval = 3600
 
-# Log file location
-log_file = "/var/log/btrmind/btrmind.log"
+# Reward smoothing factor (0.0 - 1.0)
+reward_smoothing = 0.95
 
-# Maximum log size (in MB)
-max_log_size = 100
+# Exploration rate for action selection (0.0 - 1.0)
+exploration_rate = 0.1
 
-# Log rotation settings
-log_rotation = true
-max_log_files = 5
+# Learning rate for neural network updates
+learning_rate = 0.001
 
-[network]
-# Enable remote monitoring (future feature)
-remote_monitoring = false
+# Discount factor for future rewards
+discount_factor = 0.99
 
-# Metrics endpoint (for monitoring dashboard)
-metrics_endpoint = "http://localhost:8080/metrics"
-
-# Health check endpoint
-health_endpoint = "http://localhost:8080/health"
-
-[ai_optimization]
-# Enable AI-driven optimization
-enabled = true
-
-# Optimization strategies
-strategies = ["aggressive_cleanup", "smart_compression", "predictive_analysis"]
-
-# Performance targets
-target_response_time_ms = 100
-target_cleanup_efficiency = 0.8
-
-# Adaptive learning
-adapt_to_usage_patterns = true
-learn_from_user_behavior = true
-
-[systemd]
-# Systemd service configuration
-user = "root"
-group = "root"
-
-# Resource limits
-memory_limit_mb = 512
-cpu_limit_percent = 50
-
-# Restart policy
-restart_on_failure = true
-max_restart_attempts = 3
-
-[security]
-# Enable secure operation
-secure_mode = true
-
-# Validate file operations
-validate_operations = true
-
-# Permission requirements
-required_permissions = ["btrfs_admin", "system_logs"]
-
-# Audit logging
-audit_operations = true
-
-[experimental]
-# Experimental features (use with caution)
-enable_quantum_optimization = false
-enable_neural_network_tuning = false
-enable_predictive_defrag = false
-
-# Feature flags
-feature_flags = {
-    "advanced_ml" = false,
-    "quantum_computing" = false,
-    "neural_architecture_search" = false
-}
-
-# Performance profiling
-enable_profiling = false
-profile_output_path = "/var/lib/btrmind/profiles/"
-
-# Debug mode (development only)
-debug_mode = false
+# Global dry-run mode (monitor-only when enabled)
+dry_run = true
