@@ -2,8 +2,14 @@
 name = "regicide-update"
 version = "0.1.0"
 description = "Portage-based update and rollback suite for RegicideOS"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "toml>=0.10",
+]
 
 [project.scripts]
 regicide-update = "regicide_update.cli_update:main"

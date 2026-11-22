@@ -6,7 +6,7 @@
 
 > *Converge and conquer.*
 
-> ⚠️ **Development Status**: The installer works, the Dagger/Catalyst build pipeline produces a bootable stage4 + SquashFS + QCOW2 + live ISO, and the COSMIC desktop boots to a greeter. See [STATUS.md](STATUS.md) for the full breakdown.
+> ⚠️ **Development Status**: The Dagger/Catalyst build pipeline supports stage4, SquashFS, QCOW2, and live ISO artifacts, and the repository includes a populated COSMIC overlay. The complete source gate passes. Full production certification is not claimed: disposable OS-image certification remains a separate release gate, and bare-metal installation is unverified. See [STATUS.md](STATUS.md) for current evidence.
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://kernel.org/)
@@ -54,10 +54,10 @@ RegicideOS is built from a Gentoo stage4 with COSMIC as the default desktop. The
 | Container Runtime | Distrobox | Application isolation and compatibility | 📋 Planned |
 | Desktop Environment | [Cosmic Desktop](https://github.com/pop-os/cosmic-epoch) | GPU-accelerated, Wayland-native UI | ✅ Installed |
 | Package Management | Portage + custom overlays | Gentoo source-based + curated bundles | ✅ Working |
-
-> **Default install size**: the current image ships **905 packages** (Gentoo, including the full build toolchain for local `emerge` workflows) — the Arch variant ships **536** (binary packages, no compiler toolchain).
-| AI Agent | BtrMind | BTRFS optimization and cleanup | ✅ Working |
+| AI Agent | BtrMind | BTRFS monitoring and optional cleanup | Monitor-only by default |
 | AI Agent | (future) | Portage optimization | 📋 Planned |
+
+> **Default install size**: the current image ships **905 packages** (Gentoo, including the full build toolchain for local `emerge` workflows); the Arch variant ships **536** (binary packages, no compiler toolchain).
 
 ### Directory Layout
 
@@ -82,7 +82,7 @@ RegicideOS is built from a Gentoo stage4 with COSMIC as the default desktop. The
 
 ## 📥 Installation
 
-> **Note**: The installer exists and works for basic UEFI installs. The build system produces a live SquashFS image, a bootable QCOW2 VM image, and a bootable live ISO (`--iso` flag, GRUB + dracut dmsquash-live). You can install to bare metal from the live SquashFS image, boot the QCOW2 image directly in a VM, or try the live ISO.
+> **Note**: The installer implements a basic UEFI install flow, but bare-metal installation remains unverified. The build system supports a live SquashFS image, QCOW2 VM image, and live ISO (`--iso` flag, GRUB + dracut dmsquash-live). Fresh current-source image certification is pending; see [STATUS.md](STATUS.md).
 
 ### Requirements
 
@@ -91,6 +91,22 @@ RegicideOS is built from a Gentoo stage4 with COSMIC as the default desktop. The
 - UEFI firmware
 - Internet connection
 - Existing Linux live environment (e.g., Fedora Workstation) for bare-metal installs
+
+### Verified operational command patterns
+
+Run image installation and real cleanup commands as root. Replace placeholder paths, digests, and whole-disk devices with reviewed values.
+
+```bash
+installer --image /path/to/regicide-cosmic.img --checksum <64-hex-digest> /dev/sdX
+regicide-image install /path/to/image.tar.xz --checksum <64-hex-digest>
+regicide-image install /path/to/image.tar.xz --allow-unverified
+btrmind --dry-run --config /etc/btrmind/config.toml run
+sudo btrmind --config /etc/btrmind/config.toml cleanup
+```
+
+`--allow-unverified` is **development-only**. Use a 64-character hexadecimal SHA256 digest for normal local installs. The installer stages and verifies the selected local or remote image before partitioning, and remote `Manifest.toml` version entries must contain `sha256`; missing or malformed digests fail preflight. Installer metadata requests have total deadlines, while downloads use connection and stalled-response/chunk timeouts without imposing a total deadline on a healthy slow body.
+
+`regicide-image` extracts into a staging directory on the destination Btrfs filesystem, validates archive paths and links, preserves numeric archive owners, and transactionally hands off staged entries with rollback on handoff failure. BtrMind's shipped configuration and systemd service are monitor-only by default. The service executes `/usr/bin/btrmind --dry-run --config /etc/btrmind/config.toml run`. Real cleanup requires an explicit root invocation and `dry_run = false` in `/etc/btrmind/config.toml`; BtrMind runs subprocesses asynchronously with timeouts and terminates children that exceed their deadlines.
 
 ### Build from Source
 
@@ -172,7 +188,7 @@ sudo ./build-vm-image.sh \
     output/regicide-cosmic-enc.qcow2 20G
 ```
 
-> **Current status**: both unencrypted and encrypted images build successfully, boot to a serial-console login prompt, and reach the COSMIC greeter. Prebuilt live ISOs are available in [v0.0.1](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.1). The default user is `regicide` with password `regicide`; the root password is intentionally unset, so manage root via `sudo passwd root` after login. The LUKS passphrase for the encrypted example is `regicide-secure-test`.
+> **Historical boot evidence**: unencrypted and encrypted QCOW2 images were previously observed reaching a serial-console login prompt and the COSMIC greeter. Fresh current-source image certification remains pending. Prebuilt live ISOs are available in [v0.0.1](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.1). The default user is `regicide` with password `regicide`; the root password is intentionally unset, so manage root via `sudo passwd root` after login. The LUKS passphrase for the encrypted example is `regicide-secure-test`.
 
 #### 3. Try the prebuilt live ISO
 
@@ -219,10 +235,11 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py \
 Boot an existing Linux live environment, clone the repo, build the installer, and point it at the local SquashFS image (`regicide-cosmic.img`). The `.img` is **not** a bootable USB image; it is the ROOTS filesystem that the installer deploys:
 
 ```bash
-cd installer
-cargo build --release
-sudo ./target/release/installer \
-    --image ../build-system/catalyst/output/regicide-cosmic.img \
+cargo build --release -p installer
+test -x .cargo-targets/target/release/installer
+sudo ./.cargo-targets/target/release/installer \
+    --image build-system/catalyst/output/regicide-cosmic.img \
+    --checksum <64-hex-digest> \
     /dev/sdX
 ```
 
@@ -347,24 +364,24 @@ For encrypted images, enter the LUKS passphrase `regicide-secure-test` in the VM
 
 #### F. Install to bare metal from the live SquashFS image
 
-1. Boot the target machine from an existing Linux live environment, clone the repo, and build the installer.
+1. Boot the target machine from an existing Linux live environment, clone the repo, and build the installer from the repository root.
 
    ```bash
-   cd "$(pwd)/installer"
-   cargo build --release
+   cargo build --release -p installer
    ```
 
-2. Verify the installer binary exists.
+2. Verify the installer binary exists at the target directory selected by `.cargo/config.toml`.
 
    ```bash
-   test -x "$(pwd)/target/release/installer"
+   test -x "$(pwd)/.cargo-targets/target/release/installer"
    ```
 
-3. Identify the target disk and run the installer against the local SquashFS image. Replace `/dev/sdX` with the actual target device.
+3. Identify the target disk, calculate the image digest with `sha256sum`, and run the installer against the local SquashFS image. Replace the digest placeholder and `/dev/sdX` with the actual values. Verification and staging complete before partitioning begins.
 
    ```bash
-   sudo "$(pwd)/target/release/installer" \
-       --image "$(pwd)/../build-system/catalyst/output/regicide-cosmic.img" \
+   sudo "$(pwd)/.cargo-targets/target/release/installer" \
+       --image "$(pwd)/build-system/catalyst/output/regicide-cosmic.img" \
+       --checksum <64-hex-digest> \
        /dev/sdX
    ```
 
@@ -426,14 +443,17 @@ Then connect any VNC client to `localhost:5900` and log in as `regicide` / `regi
 ```bash
 cat > regicide-config.toml << 'EOF'
 drive = "/dev/sda"
-image_path = "build-system/catalyst/output/regicide-cosmic.img"
+image = "build-system/catalyst/output/regicide-cosmic.img"
+checksum = "<64-hex-digest>"
 filesystem = "btrfs"
 username = "your-username"
 applications = "minimal"
 EOF
 
-sudo ./target/release/installer -c regicide-config.toml
+sudo ./.cargo-targets/target/release/installer -c regicide-config.toml
 ```
+
+Explicit CLI values take precedence over TOML values. `checksum` and `allow_unverified` conflict after CLI and TOML settings are merged.
 
 ---
 
@@ -441,7 +461,7 @@ sudo ./target/release/installer -c regicide-config.toml
 
 | Phase | Feature | Status |
 |-------|---------|--------|
-| Now | BtrMind local AI assistant | ✅ Working (17/17 tests pass) |
+| Now | BtrMind local AI assistant | Source tests pass; monitor-only by default |
 | 2026 | Package optimization AI | 📋 Planned |
 | 2026 | Predictive system maintenance | 📋 Planned |
 | 2026 | Intelligent resource allocation | 📋 Planned |
@@ -452,10 +472,10 @@ sudo ./target/release/installer -c regicide-config.toml
 
 ## 🗺️ Roadmap
 
-- [x] Core installer with Btrfs validation (basic, needs refactor)
-- [x] Read-only root filesystem (conceptual, not bootable)
-- [x] Rust rewrite of installer (functional but monolithic)
-- [x] BtrMind AI agent (fully working)
+- [x] Core installer with Btrfs validation and verified pre-partition image staging
+- [x] Read-only root filesystem and bootable image pipeline
+- [x] Modular Rust installer with orchestrated install flow
+- [x] BtrMind AI agent with monitor-only service defaults and explicit root cleanup
 - [x] Bootable QCOW2 VM image
 - [x] Bootable ISO / Base system image
 - [x] Cosmic Desktop integration
