@@ -6,7 +6,7 @@
 
 > *Converge and conquer.*
 
-> ⚠️ **Development Status**: The Dagger/Catalyst build pipeline supports stage4, SquashFS, QCOW2, and live ISO artifacts, and the repository includes a populated COSMIC overlay. Source-level installer, updater, and BtrMind tests pass. Full production certification is not claimed: the complete source gate and disposable OS-image certification remain separate release gates, and bare-metal installation is unverified. See [STATUS.md](STATUS.md) for current evidence.
+> ⚠️ **Development Status**: The Dagger/Catalyst build pipeline supports stage4, SquashFS, QCOW2, and live ISO artifacts, and the repository includes a populated COSMIC overlay. The complete source gate passes. Full production certification is not claimed: disposable OS-image certification remains a separate release gate, and bare-metal installation is unverified. See [STATUS.md](STATUS.md) for current evidence.
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://kernel.org/)
