@@ -1,7 +1,11 @@
 use crate::config::ActionConfig;
+use crate::process::{command, command_with_timeout};
 use anyhow::{bail, Context, Result};
-use std::process::Command;
+use std::time::Duration;
 use tracing::{debug, info, warn};
+
+const BTRFS_MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(300);
+const PACKAGE_CACHE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -147,7 +151,9 @@ impl ActionExecutor {
 
         match path {
             "/tmp" | "/var/tmp" => {
-                Self::find_delete_older_than(path, 7).context("Failed to clean temporary files")?;
+                Self::find_delete_older_than(path, 7)
+                    .await
+                    .context("Failed to clean temporary files")?;
             }
             "/var/cache" => {
                 self.clean_system_cache().await?;
@@ -173,13 +179,14 @@ impl ActionExecutor {
     }
 
     /// Delete files under `path` older than `days` using a fixed argv array.
-    fn find_delete_older_than(path: &str, days: u32) -> Result<()> {
-        let output = Command::new("find")
-            .args([path, "-type", "f", "-atime", "+"])
-            .arg(days.to_string())
-            .arg("-delete")
-            .output()
-            .context("Failed to run find for temp cleanup")?;
+    async fn find_delete_older_than(path: &str, days: u32) -> Result<()> {
+        let days = days.to_string();
+        let output = command(
+            "find",
+            &[path, "-type", "f", "-atime", "+", &days, "-delete"],
+        )
+        .await
+        .context("Failed to run find for temp cleanup")?;
 
         if !output.status.success() {
             bail!(
@@ -195,10 +202,12 @@ impl ActionExecutor {
             bail!("Unsupported glob pattern: {}", pattern);
         }
 
-        let output = Command::new("find")
-            .args(["/home", "-maxdepth", "2", "-type", "d", "-name", ".cache"])
-            .output()
-            .context("Failed to find cache directories")?;
+        let output = command(
+            "find",
+            &["/home", "-maxdepth", "2", "-type", "d", "-name", ".cache"],
+        )
+        .await
+        .context("Failed to find cache directories")?;
 
         if !output.status.success() {
             bail!("find failed: {}", String::from_utf8_lossy(&output.stderr));
@@ -248,7 +257,9 @@ impl ActionExecutor {
 
         let initial_size = self.get_directory_size(cache_dir).await.unwrap_or(0.0);
 
-        Self::find_delete_older_than(cache_dir, 30).context("Failed to clean cache directory")?;
+        Self::find_delete_older_than(cache_dir, 30)
+            .await
+            .context("Failed to clean cache directory")?;
 
         let final_size = self
             .get_directory_size(cache_dir)
@@ -258,41 +269,48 @@ impl ActionExecutor {
     }
 
     async fn clean_system_cache(&self) -> Result<()> {
-        Self::clean_system_cache_with(|command, args| Command::new(command).args(args).output())
+        Self::clean_system_cache_with(|program, args| {
+            command_with_timeout(program, args, PACKAGE_CACHE_TIMEOUT)
+        })
+        .await
     }
 
-    fn clean_system_cache_with<F>(mut run: F) -> Result<()>
+    async fn clean_system_cache_with<F, Fut>(mut run: F) -> Result<()>
     where
-        F: FnMut(&str, &[&str]) -> std::io::Result<std::process::Output>,
+        F: FnMut(&'static str, &'static [&'static str]) -> Fut,
+        Fut: std::future::Future<Output = Result<std::process::Output>>,
     {
-        let cache_commands = [
-            ("apt-get", vec!["clean"]),
-            ("dnf", vec!["clean", "all"]),
-            ("paccache", vec!["-r"]),
-            ("eclean", vec!["distfiles"]),
+        let cache_commands: [(&str, &[&str]); 4] = [
+            ("apt-get", &["clean"]),
+            ("dnf", &["clean", "all"]),
+            ("paccache", &["-r"]),
+            ("eclean", &["distfiles"]),
         ];
         let mut failures = Vec::new();
 
-        for (command, args) in &cache_commands {
-            match run(command, args) {
+        for (program, args) in cache_commands {
+            match run(program, args).await {
                 Ok(output) if output.status.success() => {
-                    debug!("Successfully ran: {} {}", command, args.join(" "));
+                    debug!("Successfully ran: {} {}", program, args.join(" "));
                 }
                 Ok(output) => {
                     let failure = format!(
                         "{} {} failed: {}",
-                        command,
+                        program,
                         args.join(" "),
                         String::from_utf8_lossy(&output.stderr)
                     );
                     warn!("{}", failure);
                     failures.push(failure);
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    debug!("Skipping unavailable cache tool: {}", command);
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    debug!("Skipping unavailable cache tool: {}", program);
                 }
                 Err(e) => {
-                    let failure = format!("Failed to run {command}: {e}");
+                    let failure = format!("Failed to run {program}: {e}");
                     warn!("{}", failure);
                     failures.push(failure);
                 }
@@ -306,9 +324,8 @@ impl ActionExecutor {
     }
 
     async fn get_directory_size(&self, path: &str) -> Result<f64> {
-        let output = Command::new("du")
-            .args(["-sm", path])
-            .output()
+        let output = command("du", &["-sm", path])
+            .await
             .context("Failed to get directory size")?;
 
         if !output.status.success() {
@@ -335,9 +352,12 @@ impl ActionExecutor {
         info!("Compressing files");
 
         // For BTRFS, we can use filesystem-level compression
-        let output = Command::new("btrfs")
-            .args(["filesystem", "defragment", "-r", "-v", "-clzo", "/"])
-            .output();
+        let output = command_with_timeout(
+            "btrfs",
+            &["filesystem", "defragment", "-r", "-v", "-clzo", "/"],
+            BTRFS_MAINTENANCE_TIMEOUT,
+        )
+        .await;
 
         match output {
             Ok(output) if output.status.success() => {
@@ -387,9 +407,12 @@ impl ActionExecutor {
 
         info!("Balancing BTRFS metadata");
 
-        let output = Command::new("btrfs")
-            .args(["balance", "start", "-musage=50", "/"])
-            .output();
+        let output = command_with_timeout(
+            "btrfs",
+            &["balance", "start", "-musage=50", "/"],
+            BTRFS_MAINTENANCE_TIMEOUT,
+        )
+        .await;
 
         match output {
             Ok(output) if output.status.success() => {
@@ -439,9 +462,7 @@ impl ActionExecutor {
 
         info!("Cleaning up old snapshots");
 
-        let output = Command::new("btrfs")
-            .args(["subvolume", "list", "-s", "/"])
-            .output();
+        let output = command("btrfs", &["subvolume", "list", "-s", "/"]).await;
 
         let snapshot_paths = match output {
             Ok(output) if output.status.success() => {
@@ -478,20 +499,22 @@ impl ActionExecutor {
             });
         }
 
-        Ok(Self::delete_oldest_snapshots(
-            &snapshot_paths,
-            snapshots_to_keep,
-            Self::delete_snapshot,
-        ))
+        Ok(
+            Self::delete_oldest_snapshots(&snapshot_paths, snapshots_to_keep, |path| async move {
+                Self::delete_snapshot(&path).await
+            })
+            .await,
+        )
     }
 
-    fn delete_oldest_snapshots<F>(
+    async fn delete_oldest_snapshots<F, Fut>(
         snapshot_paths: &[String],
         snapshots_to_keep: usize,
         mut delete: F,
     ) -> ActionResult
     where
-        F: FnMut(&str) -> Result<f64>,
+        F: FnMut(String) -> Fut,
+        Fut: std::future::Future<Output = Result<f64>>,
     {
         // Delete oldest snapshots first. The btrfs output is sorted by generation,
         // so the first entries are the oldest.
@@ -503,7 +526,7 @@ impl ActionExecutor {
             .take(snapshot_paths.len() - snapshots_to_keep)
         {
             if Self::is_safe_temp_path(path) && !path.contains("..") {
-                match delete(path) {
+                match delete(path.clone()).await {
                     Ok(freed) => {
                         total_freed += freed;
                         deleted += 1;
@@ -541,14 +564,13 @@ impl ActionExecutor {
     }
 
     /// Delete a single BTRFS snapshot and return the estimated freed space in MB.
-    fn delete_snapshot(path: &str) -> Result<f64> {
+    async fn delete_snapshot(path: &str) -> Result<f64> {
         let initial_size = std::fs::metadata(path)
             .map(|m| m.len() as f64 / (1024.0 * 1024.0))
             .unwrap_or(0.0);
 
-        let result = Command::new("btrfs")
-            .args(["subvolume", "delete", path])
-            .output()
+        let result = command("btrfs", &["subvolume", "delete", path])
+            .await
             .context(format!("Failed to delete snapshot {}", path))?;
 
         if !result.status.success() {
@@ -662,41 +684,41 @@ mod tests {
         assert!(result.is_err());
     }
 
-    #[test]
-    fn composite_cache_tool_failure_is_reported() {
+    #[tokio::test]
+    async fn composite_cache_tool_failure_is_reported() {
         use std::os::unix::process::ExitStatusExt;
 
         let mut calls = 0;
         let result = ActionExecutor::clean_system_cache_with(|command, _| {
             calls += 1;
-            if command == "apt-get" {
+            let output = if command == "apt-get" {
                 Ok(std::process::Output {
                     status: std::process::ExitStatus::from_raw(1 << 8),
                     stdout: Vec::new(),
                     stderr: b"injected cache tool failure".to_vec(),
                 })
             } else {
-                Err(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "not installed",
-                ))
-            }
-        });
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not installed").into())
+            };
+            std::future::ready(output)
+        })
+        .await;
 
         assert!(result.is_err());
         assert_eq!(calls, 4);
     }
 
-    #[test]
-    fn composite_snapshot_cleanup_reports_deletion_failures() {
+    #[tokio::test]
+    async fn composite_snapshot_cleanup_reports_deletion_failures() {
         let snapshots = vec![
             "/home/.snapshots/1/snapshot".to_string(),
             "/home/.snapshots/2/snapshot".to_string(),
         ];
 
         let result = ActionExecutor::delete_oldest_snapshots(&snapshots, 1, |_| {
-            Err(anyhow::Error::msg("injected deletion failure"))
-        });
+            std::future::ready(Err(anyhow::Error::msg("injected deletion failure")))
+        })
+        .await;
 
         assert!(!result.success);
         assert!(result.message.contains("Failed to delete snapshot"));
@@ -723,10 +745,11 @@ mod tests {
         assert!(result.message.contains("Failed to clean"));
     }
 
-    #[test]
-    fn failed_temp_cleanup_returns_an_error() {
+    #[tokio::test]
+    async fn failed_temp_cleanup_returns_an_error() {
         let result =
-            ActionExecutor::find_delete_older_than("/definitely/not/a/regicide-test-directory", 7);
+            ActionExecutor::find_delete_older_than("/definitely/not/a/regicide-test-directory", 7)
+                .await;
         assert!(result.is_err());
     }
 
