@@ -27,7 +27,7 @@ enable_temp_cleanup = true
 # Paths to clean during temp cleanup
 temp_paths = [
     "/tmp",
-    "/var/tmp", 
+    "/var/tmp",
     "/var/cache",
     "/home/*/.cache"
 ]
@@ -54,5 +54,5 @@ learning_rate = 0.001
 # Discount factor for future rewards
 discount_factor = 0.99
 
-# Global dry-run mode (for testing)
-dry_run = false
+# Global dry-run mode (monitor-only when enabled)
+dry_run = true

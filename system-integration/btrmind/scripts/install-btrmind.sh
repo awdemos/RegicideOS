@@ -115,9 +115,9 @@ install_files() {
 
     # Install configuration
     if [[ -f "config/btrmind.toml" ]]; then
-        cp config/btrmind.toml "$BTRMIND_CONFIG_DIR/"
-        chown "$BTRMIND_USER:$BTRMIND_GROUP" "$BTRMIND_CONFIG_DIR/btrmind.toml"
-        chmod 640 "$BTRMIND_CONFIG_DIR/btrmind.toml"
+        cp config/btrmind.toml "$BTRMIND_CONFIG_DIR/config.toml"
+        chown "$BTRMIND_USER:$BTRMIND_GROUP" "$BTRMIND_CONFIG_DIR/config.toml"
+        chmod 640 "$BTRMIND_CONFIG_DIR/config.toml"
         success "Installed configuration file"
     fi
 
@@ -346,7 +346,7 @@ verify_installation() {
     fi
 
     # Check configuration
-    if [[ -f "$BTRMIND_CONFIG_DIR/btrmind.toml" ]]; then
+    if [[ -f "$BTRMIND_CONFIG_DIR/config.toml" ]]; then
         success "Configuration file exists"
 
         # Validate configuration
@@ -389,7 +389,7 @@ main() {
     echo "  3. Check storage: btrmind analyze"
     echo "  4. View stats: btrmind stats"
     echo
-    echo "Configuration file: $BTRMIND_CONFIG_DIR/btrmind.toml"
+    echo "Configuration file: $BTRMIND_CONFIG_DIR/config.toml"
     echo "Log files: $BTRMIND_LOG_DIR/"
     echo "Data directory: $BTRMIND_HOME/"
     echo

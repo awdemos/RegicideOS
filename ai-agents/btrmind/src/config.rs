@@ -116,6 +116,24 @@ fn default_discount_factor() -> f64 {
     0.99
 }
 
+pub(crate) fn atomic_write(path: &Path, content: &str) -> Result<()> {
+    use std::io::Write;
+
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(content.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path)?;
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -172,22 +190,43 @@ impl Config {
 
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         let path = path.as_ref();
-
-        // Create parent directories if they don't exist
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create config directory: {parent:?}"))?;
-        }
-
         let content = toml::to_string_pretty(self).context("Failed to serialize config")?;
 
-        std::fs::write(path, content)
+        atomic_write(path, &content)
             .with_context(|| format!("Failed to write config file: {path:?}"))?;
 
         Ok(())
     }
 
     pub fn validate(&self) -> Result<()> {
+        if self.monitoring.poll_interval == 0 {
+            anyhow::bail!("Poll interval must be greater than zero");
+        }
+        if self.monitoring.trend_analysis_window == 0 {
+            anyhow::bail!("Trend analysis window must be greater than zero");
+        }
+        if self.actions.snapshot_keep_count == 0 {
+            anyhow::bail!("Snapshot retention must be greater than zero");
+        }
+        let numeric = [
+            self.thresholds.warning_level,
+            self.thresholds.critical_level,
+            self.thresholds.emergency_level,
+            self.learning.reward_smoothing,
+            self.learning.exploration_rate,
+            self.learning.learning_rate,
+            self.learning.discount_factor,
+        ];
+        if numeric.iter().any(|value| !value.is_finite()) {
+            anyhow::bail!("Configuration percentages and learning values must be finite");
+        }
+        if !(0.0..=1.0).contains(&self.learning.reward_smoothing) {
+            anyhow::bail!("Reward smoothing must be between 0 and 1");
+        }
+        if self.thresholds.warning_level < 0.0 {
+            anyhow::bail!("Warning level must not be negative");
+        }
+
         // Validate thresholds
         if self.thresholds.warning_level >= self.thresholds.critical_level {
             anyhow::bail!("Warning level must be less than critical level");
@@ -272,11 +311,73 @@ mod tests {
     }
 
     #[test]
+    fn test_atomic_write_cleans_up_temporary_file_on_failure() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let output = tmpdir.path().join("config.toml");
+        std::fs::create_dir(&output).unwrap();
+
+        assert!(atomic_write(&output, "invalidated = true\n").is_err());
+
+        let leftovers = std::fs::read_dir(tmpdir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != "config.toml")
+            .collect::<Vec<_>>();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files left behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn test_atomic_write_allows_concurrent_writers() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let tmpdir = tempfile::tempdir().unwrap();
+        let output = Arc::new(tmpdir.path().join("config.toml"));
+        let writer_count = 8;
+        let barrier = Arc::new(Barrier::new(writer_count));
+        let handles = (0..writer_count)
+            .map(|writer| {
+                let output = Arc::clone(&output);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    atomic_write(&output, &format!("writer = {writer}\n"))
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
+
+        let saved = std::fs::read_to_string(output.as_path()).unwrap();
+        assert!((0..writer_count).any(|writer| saved == format!("writer = {writer}\n")));
+    }
+
+    #[test]
     fn test_invalid_thresholds() {
         let mut config = Config::default();
         config.thresholds.warning_level = 95.0;
         config.thresholds.critical_level = 85.0; // Invalid: less than warning
 
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn test_invalid_runtime_values() {
+        let mut config = Config::default();
+        config.monitoring.poll_interval = 0;
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.thresholds.warning_level = f64::NAN;
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.actions.snapshot_keep_count = 0;
         assert!(config.validate().is_err());
     }
 }
