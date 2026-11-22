@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Helpers for fetching and installing RegicideOS release images."""
 
+import contextlib
 import hashlib
 import http.client
 import os
@@ -10,6 +11,7 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from regicide_update import common as rc
 from regicide_update import validation
@@ -102,6 +104,19 @@ def verify_checksum(image: Path, checksum_url: str | None) -> bool:
         rc.die(f"Checksum mismatch for {image.name}")
     rc.info("Checksum verified.")
     return True
+
+
+@contextlib.contextmanager
+def _staged_image(source: Path) -> Iterator[Path]:
+    with tempfile.TemporaryDirectory(prefix="regicide-image-", dir="/var/tmp") as staging:
+        staged = Path(staging) / source.name
+        with source.open("rb") as source_file:
+            descriptor = os.open(staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as staged_file:
+                shutil.copyfileobj(source_file, staged_file, length=1024 * 1024)
+                staged_file.flush()
+                os.fsync(staged_file.fileno())
+        yield staged
 
 
 def verify_sha256(image: Path, expected: str) -> bool:
