@@ -1,7 +1,11 @@
 use crate::config::ActionConfig;
+use crate::process::{command, command_with_timeout};
 use anyhow::{bail, Context, Result};
-use std::process::Command;
+use std::time::Duration;
 use tracing::{debug, info, warn};
+
+const BTRFS_MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(300);
+const PACKAGE_CACHE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -98,6 +102,7 @@ impl ActionExecutor {
         info!("Cleaning up temporary files");
         let mut total_freed = 0.0;
         let mut messages = Vec::new();
+        let mut any_failed = false;
 
         for temp_path in &self.config.temp_paths {
             match self.cleanup_path(temp_path).await {
@@ -106,6 +111,7 @@ impl ActionExecutor {
                     messages.push(format!("Cleaned {temp_path} ({freed:.1}MB freed)"));
                 }
                 Err(e) => {
+                    any_failed = true;
                     warn!("Failed to clean {}: {}", temp_path, e);
                     messages.push(format!("Failed to clean {temp_path}: {e}"));
                 }
@@ -114,7 +120,7 @@ impl ActionExecutor {
 
         Ok(ActionResult {
             action: Action::DeleteTempFiles,
-            success: true,
+            success: !any_failed,
             space_freed_mb: total_freed,
             message: messages.join("; "),
         })
@@ -145,7 +151,9 @@ impl ActionExecutor {
 
         match path {
             "/tmp" | "/var/tmp" => {
-                Self::find_delete_older_than(path, 7).context("Failed to clean temporary files")?;
+                Self::find_delete_older_than(path, 7)
+                    .await
+                    .context("Failed to clean temporary files")?;
             }
             "/var/cache" => {
                 self.clean_system_cache().await?;
@@ -171,16 +179,14 @@ impl ActionExecutor {
     }
 
     /// Delete files under `path` older than `days` using a fixed argv array.
-    fn find_delete_older_than(path: &str, days: u32) -> Result<()> {
-        let output = Command::new("find")
-            .args([path, "-type", "f", "-atime", "+"])
-            .arg(days.to_string())
-            .arg("-delete")
-            .output()
+    async fn find_delete_older_than(path: &str, days: u32) -> Result<()> {
+        let age = format!("+{days}");
+        let output = command("find", &[path, "-type", "f", "-atime", &age, "-delete"])
+            .await
             .context("Failed to run find for temp cleanup")?;
 
         if !output.status.success() {
-            warn!(
+            bail!(
                 "find command failed: {}",
                 String::from_utf8_lossy(&output.stderr)
             );
@@ -193,28 +199,51 @@ impl ActionExecutor {
             bail!("Unsupported glob pattern: {}", pattern);
         }
 
-        let output = Command::new("find")
-            .args(["/home", "-maxdepth", "2", "-type", "d", "-name", ".cache"])
-            .output()
-            .context("Failed to find cache directories")?;
+        let output = command(
+            "find",
+            &["/home", "-maxdepth", "2", "-type", "d", "-name", ".cache"],
+        )
+        .await
+        .context("Failed to find cache directories")?;
 
         if !output.status.success() {
             bail!("find failed: {}", String::from_utf8_lossy(&output.stderr));
         }
 
         let cache_dirs = String::from_utf8_lossy(&output.stdout);
-        let mut total_freed = 0.0;
+        let mut results = Vec::new();
 
         for cache_dir in cache_dirs.lines() {
-            if !Self::is_safe_temp_path(cache_dir) || cache_dir.contains("..") {
-                warn!("Skipping unsafe cache directory: {}", cache_dir);
-                continue;
-            }
-            if let Ok(freed) = self.cleanup_cache_directory(cache_dir).await {
-                total_freed += freed;
+            let result = if !Self::is_safe_temp_path(cache_dir) || cache_dir.contains("..") {
+                Err(anyhow::Error::msg(format!(
+                    "Unsafe cache directory: {cache_dir}"
+                )))
+            } else {
+                self.cleanup_cache_directory(cache_dir).await
+            };
+            results.push((cache_dir.to_string(), result));
+        }
+
+        Self::combine_cache_cleanup_results(results)
+    }
+
+    fn combine_cache_cleanup_results(results: Vec<(String, Result<f64>)>) -> Result<f64> {
+        let mut total_freed = 0.0;
+        let mut failures = Vec::new();
+
+        for (cache_dir, result) in results {
+            match result {
+                Ok(freed) => total_freed += freed,
+                Err(e) => {
+                    warn!("Failed to clean cache directory {}: {}", cache_dir, e);
+                    failures.push(format!("{cache_dir}: {e}"));
+                }
             }
         }
 
+        if !failures.is_empty() {
+            bail!("Cache cleanup failed: {}", failures.join("; "));
+        }
         Ok(total_freed)
     }
 
@@ -225,7 +254,9 @@ impl ActionExecutor {
 
         let initial_size = self.get_directory_size(cache_dir).await.unwrap_or(0.0);
 
-        Self::find_delete_older_than(cache_dir, 30).context("Failed to clean cache directory")?;
+        Self::find_delete_older_than(cache_dir, 30)
+            .await
+            .context("Failed to clean cache directory")?;
 
         let final_size = self
             .get_directory_size(cache_dir)
@@ -235,33 +266,63 @@ impl ActionExecutor {
     }
 
     async fn clean_system_cache(&self) -> Result<()> {
-        // Clean package manager caches
-        let cache_commands = [
-            // Clean apt cache (Debian/Ubuntu)
-            ("apt-get", vec!["clean"]),
-            // Clean dnf cache (Fedora/RHEL)
-            ("dnf", vec!["clean", "all"]),
-            // Clean pacman cache (Arch)
-            ("paccache", vec!["-r"]),
-            // Clean portage distfiles (Gentoo)
-            ("eclean", vec!["distfiles"]),
-        ];
+        Self::clean_system_cache_with(|program, args| {
+            command_with_timeout(program, args, PACKAGE_CACHE_TIMEOUT)
+        })
+        .await
+    }
 
-        for (cmd, args) in &cache_commands {
-            if let Ok(output) = Command::new(cmd).args(args).output() {
-                if output.status.success() {
-                    debug!("Successfully ran: {} {}", cmd, args.join(" "));
+    async fn clean_system_cache_with<F, Fut>(mut run: F) -> Result<()>
+    where
+        F: FnMut(&'static str, &'static [&'static str]) -> Fut,
+        Fut: std::future::Future<Output = Result<std::process::Output>>,
+    {
+        let cache_commands: [(&str, &[&str]); 4] = [
+            ("apt-get", &["clean"]),
+            ("dnf", &["clean", "all"]),
+            ("paccache", &["-r"]),
+            ("eclean", &["distfiles"]),
+        ];
+        let mut failures = Vec::new();
+
+        for (program, args) in cache_commands {
+            match run(program, args).await {
+                Ok(output) if output.status.success() => {
+                    debug!("Successfully ran: {} {}", program, args.join(" "));
+                }
+                Ok(output) => {
+                    let failure = format!(
+                        "{} {} failed: {}",
+                        program,
+                        args.join(" "),
+                        String::from_utf8_lossy(&output.stderr)
+                    );
+                    warn!("{}", failure);
+                    failures.push(failure);
+                }
+                Err(e)
+                    if e.downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+                {
+                    debug!("Skipping unavailable cache tool: {}", program);
+                }
+                Err(e) => {
+                    let failure = format!("Failed to run {program}: {e}");
+                    warn!("{}", failure);
+                    failures.push(failure);
                 }
             }
         }
 
+        if !failures.is_empty() {
+            bail!("System cache cleanup failed: {}", failures.join("; "));
+        }
         Ok(())
     }
 
     async fn get_directory_size(&self, path: &str) -> Result<f64> {
-        let output = Command::new("du")
-            .args(["-sm", path])
-            .output()
+        let output = command("du", &["-sm", path])
+            .await
             .context("Failed to get directory size")?;
 
         if !output.status.success() {
@@ -288,9 +349,12 @@ impl ActionExecutor {
         info!("Compressing files");
 
         // For BTRFS, we can use filesystem-level compression
-        let output = Command::new("btrfs")
-            .args(["filesystem", "defragment", "-r", "-v", "-clzo", "/"])
-            .output();
+        let output = command_with_timeout(
+            "btrfs",
+            &["filesystem", "defragment", "-r", "-v", "-clzo", "/"],
+            BTRFS_MAINTENANCE_TIMEOUT,
+        )
+        .await;
 
         match output {
             Ok(output) if output.status.success() => {
@@ -340,9 +404,12 @@ impl ActionExecutor {
 
         info!("Balancing BTRFS metadata");
 
-        let output = Command::new("btrfs")
-            .args(["balance", "start", "-musage=50", "/"])
-            .output();
+        let output = command_with_timeout(
+            "btrfs",
+            &["balance", "start", "-musage=50", "/"],
+            BTRFS_MAINTENANCE_TIMEOUT,
+        )
+        .await;
 
         match output {
             Ok(output) if output.status.success() => {
@@ -392,20 +459,29 @@ impl ActionExecutor {
 
         info!("Cleaning up old snapshots");
 
-        let output = Command::new("btrfs")
-            .args(["subvolume", "list", "-s", "/"])
-            .output();
+        let output = command("btrfs", &["subvolume", "list", "-s", "/"]).await;
 
         let snapshot_paths = match output {
             Ok(output) if output.status.success() => {
                 Self::parse_snapshot_paths(&String::from_utf8_lossy(&output.stdout))
             }
-            _ => {
+            Ok(output) => {
                 return Ok(ActionResult {
                     action: Action::CleanupSnapshots,
-                    success: true,
+                    success: false,
                     space_freed_mb: 0.0,
-                    message: "No snapshots found or BTRFS not available".to_string(),
+                    message: format!(
+                        "Failed to list BTRFS snapshots: {}",
+                        String::from_utf8_lossy(&output.stderr)
+                    ),
+                });
+            }
+            Err(e) => {
+                return Ok(ActionResult {
+                    action: Action::CleanupSnapshots,
+                    success: false,
+                    space_freed_mb: 0.0,
+                    message: format!("Failed to run BTRFS snapshot listing: {e}"),
                 });
             }
         };
@@ -420,33 +496,59 @@ impl ActionExecutor {
             });
         }
 
+        Ok(
+            Self::delete_oldest_snapshots(&snapshot_paths, snapshots_to_keep, |path| async move {
+                Self::delete_snapshot(&path).await
+            })
+            .await,
+        )
+    }
+
+    async fn delete_oldest_snapshots<F, Fut>(
+        snapshot_paths: &[String],
+        snapshots_to_keep: usize,
+        mut delete: F,
+    ) -> ActionResult
+    where
+        F: FnMut(String) -> Fut,
+        Fut: std::future::Future<Output = Result<f64>>,
+    {
         // Delete oldest snapshots first. The btrfs output is sorted by generation,
         // so the first entries are the oldest.
         let mut total_freed = 0.0;
         let mut deleted = 0usize;
+        let mut failures = Vec::new();
         for path in snapshot_paths
             .iter()
             .take(snapshot_paths.len() - snapshots_to_keep)
         {
             if Self::is_safe_temp_path(path) && !path.contains("..") {
-                match Self::delete_snapshot(path) {
+                match delete(path.clone()).await {
                     Ok(freed) => {
                         total_freed += freed;
                         deleted += 1;
                     }
-                    Err(e) => warn!("Failed to delete snapshot {}: {}", path, e),
+                    Err(e) => {
+                        warn!("Failed to delete snapshot {}: {}", path, e);
+                        failures.push(format!("Failed to delete snapshot {path}: {e}"));
+                    }
                 }
             } else {
                 warn!("Skipping unsafe snapshot path: {}", path);
+                failures.push(format!("Unsafe snapshot path: {path}"));
             }
         }
 
-        Ok(ActionResult {
+        let mut message = format!("Deleted {deleted} old snapshots ({total_freed:.1}MB freed)");
+        if !failures.is_empty() {
+            message.push_str(&format!("; {}", failures.join("; ")));
+        }
+        ActionResult {
             action: Action::CleanupSnapshots,
-            success: true,
+            success: failures.is_empty(),
             space_freed_mb: total_freed,
-            message: format!("Deleted {deleted} old snapshots ({total_freed:.1}MB freed)"),
-        })
+            message,
+        }
     }
 
     /// Parse the output of `btrfs subvolume list -s /` into absolute paths.
@@ -459,14 +561,13 @@ impl ActionExecutor {
     }
 
     /// Delete a single BTRFS snapshot and return the estimated freed space in MB.
-    fn delete_snapshot(path: &str) -> Result<f64> {
+    async fn delete_snapshot(path: &str) -> Result<f64> {
         let initial_size = std::fs::metadata(path)
             .map(|m| m.len() as f64 / (1024.0 * 1024.0))
             .unwrap_or(0.0);
 
-        let result = Command::new("btrfs")
-            .args(["subvolume", "delete", path])
-            .output()
+        let result = command("btrfs", &["subvolume", "delete", path])
+            .await
             .context(format!("Failed to delete snapshot {}", path))?;
 
         if !result.status.success() {
@@ -485,9 +586,9 @@ impl ActionExecutor {
 #[allow(dead_code)]
 pub struct ActionResult {
     action: Action,
-    success: bool,
+    pub(super) success: bool,
     space_freed_mb: f64,
-    message: String,
+    pub(super) message: String,
 }
 
 #[cfg(test)]
@@ -563,6 +664,106 @@ mod tests {
         };
         let executor = ActionExecutor::new(config, false);
         assert_eq!(executor.cleanup_path("/home").await.unwrap(), 0.0);
+    }
+
+    #[test]
+    fn composite_glob_cache_cleanup_reports_failures() {
+        let results = vec![
+            ("/home/a/.cache".to_string(), Ok(1.0)),
+            (
+                "/home/b/.cache".to_string(),
+                Err(anyhow::Error::msg("injected cache failure")),
+            ),
+        ];
+
+        let result = ActionExecutor::combine_cache_cleanup_results(results);
+
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn composite_cache_tool_failure_is_reported() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let mut calls = 0;
+        let result = ActionExecutor::clean_system_cache_with(|command, _| {
+            calls += 1;
+            let output = if command == "apt-get" {
+                Ok(std::process::Output {
+                    status: std::process::ExitStatus::from_raw(1 << 8),
+                    stdout: Vec::new(),
+                    stderr: b"injected cache tool failure".to_vec(),
+                })
+            } else {
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "not installed").into())
+            };
+            std::future::ready(output)
+        })
+        .await;
+
+        assert!(result.is_err());
+        assert_eq!(calls, 4);
+    }
+
+    #[tokio::test]
+    async fn composite_snapshot_cleanup_reports_deletion_failures() {
+        let snapshots = vec![
+            "/home/.snapshots/1/snapshot".to_string(),
+            "/home/.snapshots/2/snapshot".to_string(),
+        ];
+
+        let result = ActionExecutor::delete_oldest_snapshots(&snapshots, 1, |_| {
+            std::future::ready(Err(anyhow::Error::msg("injected deletion failure")))
+        })
+        .await;
+
+        assert!(!result.success);
+        assert!(result.message.contains("Failed to delete snapshot"));
+    }
+
+    #[tokio::test]
+    async fn temp_cleanup_action_reports_path_failures() {
+        let config = ActionConfig {
+            enable_compression: false,
+            enable_balance: false,
+            enable_snapshot_cleanup: false,
+            enable_temp_cleanup: true,
+            temp_paths: vec!["/tmp/../etc".to_string()],
+            snapshot_keep_count: 10,
+        };
+        let executor = ActionExecutor::new(config, false);
+
+        let result = executor
+            .execute_action(Action::DeleteTempFiles)
+            .await
+            .unwrap();
+
+        assert!(!result.success);
+        assert!(result.message.contains("Failed to clean"));
+    }
+
+    #[tokio::test]
+    async fn temp_cleanup_accepts_gnu_find_age_syntax() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let harmless = directory.path().join("harmless");
+        std::fs::write(&harmless, b"test data")?;
+        let path = directory
+            .path()
+            .to_str()
+            .expect("temporary directory path must be UTF-8");
+
+        ActionExecutor::find_delete_older_than(path, 7).await?;
+
+        assert!(harmless.exists());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_temp_cleanup_returns_an_error() {
+        let result =
+            ActionExecutor::find_delete_older_than("/definitely/not/a/regicide-test-directory", 7)
+                .await;
+        assert!(result.is_err());
     }
 
     #[tokio::test]

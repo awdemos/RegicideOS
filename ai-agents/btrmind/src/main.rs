@@ -1,6 +1,7 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::time;
@@ -10,6 +11,7 @@ mod actions;
 mod btrfs;
 mod config;
 mod learning;
+mod process;
 
 use actions::{Action, ActionExecutor};
 use btrfs::BtrfsMonitor;
@@ -65,8 +67,8 @@ pub struct BtrMindAgent {
 }
 
 impl BtrMindAgent {
-    pub fn new(config: Config) -> Result<Self> {
-        let monitor = BtrfsMonitor::new(&config.monitoring.target_path)?;
+    pub async fn new(config: Config) -> Result<Self> {
+        let monitor = BtrfsMonitor::new(&config.monitoring.target_path).await?;
         let learner = ReinforcementLearner::new(&config.learning)?;
         let executor = ActionExecutor::new(config.actions.clone(), config.dry_run);
 
@@ -114,14 +116,20 @@ impl BtrMindAgent {
         let action_result = self.executor.execute_action(action).await;
 
         // 5. Calculate reward
-        let reward = if let Some(ref prev_metrics) = self.last_metrics {
+        let action_succeeded = matches!(&action_result, Ok(result) if result.success);
+        let reward = if !action_succeeded {
+            -50.0
+        } else if let Some(ref prev_metrics) = self.last_metrics {
             self.calculate_reward(prev_metrics, &metrics)
         } else {
-            0.0 // No reward for first observation
+            0.0
         };
 
         // 6. Update learning model
-        if let Some(ref prev_metrics) = self.last_metrics {
+        if let (Some(prev_metrics), true) = (
+            self.last_metrics.as_ref(),
+            should_update_learning(self.config.dry_run, self.last_metrics.is_some()),
+        ) {
             let prev_state = State::from_metrics(prev_metrics);
             self.learner.update(&prev_state, action, reward, &state)?;
         }
@@ -132,8 +140,12 @@ impl BtrMindAgent {
         // 8. Store metrics for next cycle
         self.last_metrics = Some(metrics);
 
-        if action_result.is_err() {
-            warn!("Action execution failed: {:?}", action_result);
+        match &action_result {
+            Ok(result) if !result.success => {
+                warn!("Action execution failed: {}", result.message);
+            }
+            Err(e) => warn!("Action execution failed: {:?}", e),
+            _ => {}
         }
 
         Ok(())
@@ -210,31 +222,57 @@ impl BtrMindAgent {
     pub async fn cleanup(&mut self, aggressive: bool) -> Result<()> {
         info!("Running manual cleanup (aggressive: {})", aggressive);
 
-        if aggressive {
-            // Run all cleanup actions
-            for action in [
+        let actions: &[Action] = if aggressive {
+            &[
                 Action::DeleteTempFiles,
                 Action::CompressFiles,
                 Action::BalanceMetadata,
                 Action::CleanupSnapshots,
-            ] {
-                info!("Executing action: {:?}", action);
-                if let Err(e) = self.executor.execute_action(action).await {
-                    warn!("Action failed: {:?}", e);
-                }
-            }
+            ]
         } else {
-            // Run safe cleanup only
-            for action in [Action::DeleteTempFiles, Action::CleanupSnapshots] {
-                info!("Executing action: {:?}", action);
-                if let Err(e) = self.executor.execute_action(action).await {
+            &[Action::DeleteTempFiles, Action::CleanupSnapshots]
+        };
+        let mut any_failed = false;
+
+        for &action in actions {
+            info!("Executing action: {:?}", action);
+            match self.executor.execute_action(action).await {
+                Ok(result) if result.success => {
+                    info!("Action succeeded: {}", result.message);
+                }
+                Ok(result) => {
+                    any_failed = true;
+                    warn!("Action failed: {}", result.message);
+                }
+                Err(e) => {
+                    any_failed = true;
                     warn!("Action failed: {:?}", e);
                 }
             }
         }
 
+        if any_failed {
+            bail!("One or more BtrMind cleanup actions failed");
+        }
         Ok(())
     }
+}
+
+fn should_update_learning(dry_run: bool, has_previous_metrics: bool) -> bool {
+    !dry_run && has_previous_metrics
+}
+
+fn ensure_action_privileges(dry_run: bool, actions_enabled: bool, is_root: bool) -> Result<()> {
+    if actions_enabled && !dry_run && !is_root {
+        bail!("Destructive BtrMind actions require an explicit root invocation");
+    }
+    Ok(())
+}
+
+fn running_as_root() -> bool {
+    std::fs::metadata("/proc/self")
+        .map(|metadata| metadata.uid() == 0)
+        .unwrap_or(false)
 }
 
 #[tokio::main]
@@ -257,7 +295,21 @@ async fn main() -> Result<()> {
         info!("Running in DRY-RUN mode - no actions will be executed");
     }
 
-    let mut agent = BtrMindAgent::new(config)?;
+    config.validate().context("Invalid BtrMind configuration")?;
+
+    let actions_enabled = config.actions.enable_compression
+        || config.actions.enable_balance
+        || config.actions.enable_snapshot_cleanup
+        || config.actions.enable_temp_cleanup;
+    let can_execute_actions = matches!(
+        &cli.command,
+        Some(Commands::Run) | Some(Commands::Cleanup { .. }) | None
+    );
+    if can_execute_actions {
+        ensure_action_privileges(config.dry_run, actions_enabled, running_as_root())?;
+    }
+
+    let mut agent = BtrMindAgent::new(config).await?;
 
     match cli.command {
         Some(Commands::Run) | None => {
@@ -290,4 +342,29 @@ async fn main() -> Result<()> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod privilege_tests {
+    use super::*;
+
+    #[test]
+    fn unprivileged_destructive_actions_are_rejected() {
+        assert!(ensure_action_privileges(false, true, false).is_err());
+        assert!(ensure_action_privileges(true, true, false).is_ok());
+        assert!(ensure_action_privileges(false, false, false).is_ok());
+        assert!(ensure_action_privileges(false, true, true).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod learning_policy_tests {
+    use super::*;
+
+    #[test]
+    fn dry_run_skips_learning_updates() {
+        assert!(!should_update_learning(true, true));
+        assert!(should_update_learning(false, true));
+        assert!(!should_update_learning(false, false));
+    }
 }
