@@ -2,7 +2,10 @@
 """Helpers for fetching and installing RegicideOS release images."""
 
 import hashlib
+import http.client
 import os
+import re
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -18,28 +21,44 @@ def ensure_cache() -> None:
 
 
 def _download(url: str, dest: Path, timeout: float = 300) -> None:
-    """Stream ``url`` to ``dest`` with a bounded timeout.
-
-    ``urllib.request.urlretrieve`` has no ``timeout`` keyword, so we use
-    ``urlopen`` and copy in chunks. This both avoids a TypeError and actually
-    bounds the hang the original timeout intended to fix.
-    """
+    temporary: Path | None = None
     try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
         with urllib.request.urlopen(url, timeout=timeout) as response:
-            with open(dest, "wb") as out:
-                while True:
-                    chunk = response.read(1024 * 1024)
-                    if not chunk:
-                        break
+            content_length = response.headers.get("Content-Length")
+            expected_length: int | None = None
+            if content_length is not None:
+                try:
+                    expected_length = int(content_length)
+                except (TypeError, ValueError) as e:
+                    raise OSError(f"Invalid Content-Length header: {content_length!r}") from e
+                if expected_length < 0:
+                    raise OSError(f"Invalid Content-Length header: {content_length!r}")
+            with tempfile.NamedTemporaryFile(
+                mode="wb", prefix=f".{dest.name}.", suffix=".tmp",
+                dir=dest.parent, delete=False,
+            ) as out:
+                temporary = Path(out.name)
+                bytes_read = 0
+                while chunk := response.read(1024 * 1024):
                     out.write(chunk)
-    except urllib.error.URLError as e:
-        if dest.exists():
-            dest.unlink(missing_ok=True)
-        rc.die(f"Failed to download {url}: {e}")
-    except TimeoutError as e:
-        if dest.exists():
-            dest.unlink(missing_ok=True)
-        rc.die(f"Timed out downloading {url}: {e}")
+                    bytes_read += len(chunk)
+                if expected_length is not None and bytes_read != expected_length:
+                    raise OSError(
+                        f"Content-Length mismatch: expected {expected_length} bytes, "
+                        f"received {bytes_read}"
+                    )
+                out.flush()
+                os.fsync(out.fileno())
+        os.replace(temporary, dest)
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:
+        message = f"Failed to download {url}: {e}"
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError as cleanup_error:
+                message += f"; failed to remove temporary file {temporary}: {cleanup_error}"
+        rc.die(message)
 
 
 def fetch(url: str) -> Path:
@@ -70,6 +89,9 @@ def verify_checksum(image: Path, checksum_url: str | None) -> bool:
                 expected = parts[0]
     if not expected:
         rc.die(f"No checksum found for {image.name}")
+    expected = expected.strip().lower()
+    if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        rc.die(f"Invalid SHA256 digest for {image.name}")
     hasher = hashlib.sha256()
     with open(image, "rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
@@ -82,11 +104,14 @@ def verify_checksum(image: Path, checksum_url: str | None) -> bool:
 
 def verify_sha256(image: Path, expected: str) -> bool:
     """Verify a local image against an expected SHA256 hex digest."""
+    normalized = expected.strip().lower()
+    if re.fullmatch(r"[0-9a-f]{64}", normalized) is None:
+        rc.die(f"Invalid SHA256 digest for {image.name}")
     hasher = hashlib.sha256()
     with open(image, "rb") as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b""):
             hasher.update(chunk)
-    if hasher.hexdigest().lower() != expected.strip().lower():
+    if hasher.hexdigest().lower() != normalized:
         rc.die(f"SHA256 mismatch for {image.name}")
     rc.info("SHA256 verified.")
     return True
