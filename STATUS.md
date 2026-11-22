@@ -1,14 +1,14 @@
 # RegicideOS Project Status
 
 > **Last Updated**: November 22, 2026
-> **Assessment**: Task 12 source inspection and reproducible host-side tests
-> **Certification boundary**: This is not full production certification. The complete source gate and disposable OS-image certification remain separate Tasks 13 and 14, and bare-metal installation remains unverified.
+> **Assessment**: Task 13 complete source gate passed
+> **Certification boundary**: This is not full production certification. Disposable OS-image certification remains Task 14, and bare-metal installation remains unverified.
 
 ## Current component status
 
 | Component | Current source status | Verified evidence | Remaining certification boundary |
 |-----------|-----------------------|-------------------|----------------------------------|
-| Rust installer | Modular implementation with orchestrated install flow in `main.rs` and separate library, command, validation, filesystem, and logging modules | 48 Rust tests pass; 17 active Python installer tests pass | No current bare-metal installation evidence |
+| Rust installer | Modular implementation with orchestrated install flow in `main.rs` and separate library, command, validation, filesystem, and logging modules | 50 Rust tests pass; 17 active Python installer tests pass | No current bare-metal installation evidence |
 | Image update tools | Mandatory install verification choice, atomic downloads, contained numeric-owner archive extraction, staged transactional handoff | Covered by the complete Python suite | Disposable VM update, rollback, and negative-digest checks pending |
 | BtrMind | Monitoring and optional cleanup with validated configuration, async subprocess deadlines, and explicit privilege checks | 39 Rust tests pass; Python BtrMind tests included below | No service or destructive-action certification on an OS image |
 | Build pipeline | Catalyst/Dagger sources support stage4, SquashFS, QCOW2, and live ISO artifacts | ISO pipeline and asset tests included below | Fresh artifact build, checksums, and boot checks pending Task 14 |
@@ -23,15 +23,20 @@ Commands were run from the repository root on November 22, 2026.
 
 | Command | Result |
 |---------|--------|
-| `cargo test -p installer -- --list` | Listed 48 tests: 11 library tests and 37 binary tests, with no doc tests |
+| `cargo fmt --all -- --check` | Passed after `cargo fmt --all` formatted the new safe-path test call |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Passed with no warnings |
+| `cargo test --workspace` | Passed twice during the initial gate and again after the configuration-level regression amendment: 89 passed, 0 failed on each run, comprising 50 installer tests and 39 BtrMind tests |
+| `cargo test -p installer --bin installer tests_main::staged_root_image_log_matches_verification -- --exact` | Passed with local unverified, local checksummed, and remote `Config` cases exercising the production message predicate |
+| `uv run --extra dev python -m pytest` | 248 passed, 0 failed, 3 skipped |
 | `cargo build --workspace --release` | Passed; release binaries were written under `.cargo-targets/target/release/` |
-| `test -x .cargo-targets/target/release/installer && test -x .cargo-targets/target/release/btrmind` | Both configured release-binary assertions passed |
-| `./.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml config` and `cleanup` | Both safe smoke commands passed without destructive actions |
-| `cargo test -p installer -p btrmind -- --test-threads=1` | 87 passed, 0 failed: 48 installer tests and 39 BtrMind tests |
-| `uv run --extra dev python -m pytest tests/iso/unit/test_homepage_assets.py tests/installer -v` | 25 passed, 0 failed, 0 skipped |
-| `uv run --extra dev python -m pytest -rs` | 248 passed, 0 failed, 3 skipped |
+| `.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml config` | Passed; configuration loaded successfully |
+| `.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml cleanup` | Passed without destructive actions |
+| `just ci` | Passed, including Clippy, the release build, and a third normal parallel Cargo test run with 89 passed and 0 failed |
+| `bash -n ai-agents/btrmind/install.sh system-integration/btrmind/scripts/install-btrmind.sh` | Passed for every shell file changed from base `5d4b0be2` |
+| `shellcheck ai-agents/btrmind/install.sh system-integration/btrmind/scripts/install-btrmind.sh` | Passed with no findings |
+| `uv run --extra dev python -m pytest -rs` | Confirmed 248 passed, 0 failed, and the same 3 explicitly justified skips |
 
-A parallel combined Cargo run exposed an intermittent test-isolation failure in `test_validate_safe_path_nonexistent`. The three safe-path tests share `/tmp/test_base_<process-id>` and can remove one another's directory. The final serial run passed all 87 tests. No installer source was changed in Task 12, so parallel-safe test isolation remains a follow-up for the Task 13 source gate.
+Before the fix, the focused three-test parallel loop failed on run 24 of 30, and the new 100-iteration concurrent regression failed with `No such file or directory` and a failed safe-path assertion. The three tests previously shared `/tmp/test_base_<process-id>` and removed one another's directory. They now use distinct randomized directories with drop-based cleanup, while retaining their original assertions. The regression and all complete workspace runs pass after the fix. A configuration-level regression passes local unverified, local checksummed, and remote `Config` values through the production message helper. It verifies that local image staging without a checksum and with explicit `allow_unverified` logs `UNVERIFIED`, while local checksummed and remote staging retain the verified message. The configuration-based test initially failed against the previous boolean helper with three `E0308` argument errors, then passed after the helper accepted `&Config` with the production predicate unchanged.
 
 The complete Python suite's skips are explicit environment or optional-dependency boundaries:
 
@@ -100,17 +105,6 @@ BtrMind system commands use asynchronous subprocesses with deadlines. Timed-out 
 
 ## Certification still required
 
-### Task 13: complete source gate
-
-The following complete gate has not been certified by Task 12:
-
-- Workspace formatting and Clippy with warnings denied.
-- Complete Rust workspace tests and release build.
-- Safe compiled BtrMind CLI checks.
-- Syntax and lint review for all shell files changed by the production-readiness plan.
-
-Task 12 ran the installer and BtrMind Rust tests, the complete Python suite, the workspace release build, configured-path assertions, and safe BtrMind CLI smoke commands. It does not claim the remaining Task 13 checks passed.
-
 ### Task 14: disposable OS-image certification
 
 No fresh current-source OS artifacts were built or exercised in this task. The following remain unverified:
@@ -125,4 +119,4 @@ Bare-metal installer certification is unverified. No real hardware installation,
 
 ## Release statement
 
-RegicideOS has current source-level safety and regression evidence, an implemented ISO-capable build pipeline, and a populated COSMIC overlay. Full production readiness remains unclaimed until Tasks 13 and 14 complete. Bare-metal evidence remains a separate requirement even after disposable image certification.
+RegicideOS has passed the complete Task 13 source gate and has an implemented ISO-capable build pipeline and populated COSMIC overlay. No source-gate environment blockers remain. The three Python skips are limited to the optional Dagger dependency and root/loop integration facilities listed above. Full production readiness remains unclaimed until Task 14 disposable OS-image certification completes. Bare-metal evidence remains a separate requirement even after disposable image certification.

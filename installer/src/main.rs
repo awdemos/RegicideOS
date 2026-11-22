@@ -3025,13 +3025,17 @@ menuentry "RegicideOS (Verbose)" {{
     Ok(())
 }
 
+fn staged_root_image_message(config: &Config, root_img_path: &str) -> String {
+    let verified = config.image_path.is_none() || config.checksum.is_some();
+    let verification = if verified { "verified" } else { "UNVERIFIED" };
+    format!("Using {verification} staged root image: {root_img_path}")
+}
+
 fn mount_root_image(config: &Config, root_img_path: &Path) -> Result<()> {
     let root_img_path = root_img_path
         .to_str()
         .ok_or_else(|| anyhow::anyhow!("Staged root image path is not valid UTF-8"))?;
-    info(&format!(
-        "Using verified staged root image: {root_img_path}"
-    ));
+    info(&staged_root_image_message(config, root_img_path));
     let layout_name = &config.filesystem;
     info("Mounting overlays & home");
 
@@ -4147,6 +4151,26 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000000"
         Ok(path)
     }
 
+    struct SafePathTestDirectory(std::path::PathBuf);
+
+    impl SafePathTestDirectory {
+        fn new(label: &str) -> Result<Self> {
+            test_directory(&format!("safe-path-{label}")).map(Self)
+        }
+
+        fn path(&self) -> &str {
+            self.0
+                .to_str()
+                .expect("safe-path test directory must be valid UTF-8")
+        }
+    }
+
+    impl Drop for SafePathTestDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
     fn image_digest(bytes: &[u8]) -> String {
         use sha2::{Digest, Sha256};
         format!("{:x}", Sha256::digest(bytes))
@@ -4713,40 +4737,89 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000000"
 
     #[test]
     fn test_validate_safe_path_nonexistent() -> Result<()> {
-        // Use a unique temp directory so parallel tests do not race.
-        let base = format!("/tmp/test_base_{}", std::process::id());
-        std::fs::create_dir_all(&base)?;
-
-        let result = filesystem::validate_safe_path(&format!("{}/new_dir", base), &base);
+        let base = SafePathTestDirectory::new("nonexistent")?;
+        let result =
+            filesystem::validate_safe_path(&format!("{}/new_dir", base.path()), base.path());
         assert!(result.is_ok());
-
-        // Cleanup
-        let _ = std::fs::remove_dir_all(&base);
         Ok(())
     }
 
     #[test]
     fn test_validate_safe_path_exists() -> Result<()> {
-        let base = format!("/tmp/test_base_{}", std::process::id());
-        let existing = format!("{}/existing_dir", base);
+        let base = SafePathTestDirectory::new("exists")?;
+        let existing = format!("{}/existing_dir", base.path());
         std::fs::create_dir_all(&existing)?;
 
-        let result = filesystem::validate_safe_path(&existing, &base);
+        let result = filesystem::validate_safe_path(&existing, base.path());
         assert!(result.is_ok());
-
-        let _ = std::fs::remove_dir_all(&base);
         Ok(())
     }
 
     #[test]
     fn test_validate_safe_path_outside_base() -> Result<()> {
-        let base = format!("/tmp/test_base_{}", std::process::id());
-        std::fs::create_dir_all(&base)?;
-
-        let result = filesystem::validate_safe_path("/tmp/other_dir", &base);
+        let base = SafePathTestDirectory::new("outside-base")?;
+        let result = filesystem::validate_safe_path("/tmp/other_dir", base.path());
         assert!(result.is_err());
-
-        let _ = std::fs::remove_dir_all(&base);
         Ok(())
+    }
+
+    #[test]
+    fn test_validate_safe_path_parallel_isolation() {
+        std::thread::scope(|scope| {
+            let workers = [
+                scope.spawn(|| {
+                    for _ in 0..100 {
+                        test_validate_safe_path_nonexistent()
+                            .expect("nonexistent safe-path validation must succeed");
+                    }
+                }),
+                scope.spawn(|| {
+                    for _ in 0..100 {
+                        test_validate_safe_path_exists()
+                            .expect("existing safe-path validation must succeed");
+                    }
+                }),
+                scope.spawn(|| {
+                    for _ in 0..100 {
+                        test_validate_safe_path_outside_base()
+                            .expect("outside-base validation must be rejected");
+                    }
+                }),
+            ];
+
+            for worker in workers {
+                worker.join().expect("safe-path worker must not panic");
+            }
+        });
+    }
+
+    #[test]
+    fn staged_root_image_log_matches_verification() {
+        let path = "/var/tmp/regicide-test/root.img";
+        let local_unverified = Config {
+            image_path: Some("local.img".to_string()),
+            allow_unverified: true,
+            ..manifest_config()
+        };
+        assert_eq!(
+            staged_root_image_message(&local_unverified, path),
+            "Using UNVERIFIED staged root image: /var/tmp/regicide-test/root.img"
+        );
+
+        let local_verified = Config {
+            image_path: Some("local.img".to_string()),
+            checksum: Some("a".repeat(64)),
+            ..manifest_config()
+        };
+        assert_eq!(
+            staged_root_image_message(&local_verified, path),
+            "Using verified staged root image: /var/tmp/regicide-test/root.img"
+        );
+
+        let remote = manifest_config();
+        assert_eq!(
+            staged_root_image_message(&remote, path),
+            "Using verified staged root image: /var/tmp/regicide-test/root.img"
+        );
     }
 }
