@@ -17,7 +17,7 @@ mod commands;
 mod filesystem;
 mod logging;
 mod validation;
-use commands::{chroot_cmd, mkfs_args, run_cmd, sgdisk_new_args};
+use commands::{chroot_cmd, mkfs_args, run_cmd, run_cmd_checked, sgdisk_new_args};
 use filesystem::{
     safe_create_dir_all, safe_read_file, safe_remove_dir_all, safe_remove_file, safe_write_file,
 };
@@ -830,7 +830,7 @@ fn partition_drive(drive: &str, layout: &[Partition]) -> Result<()> {
 
             let label = partition.label.as_deref().unwrap_or("");
 
-            run_cmd(
+            run_cmd_checked(
                 "sgdisk",
                 &sgdisk_new_args(part_num, size, typecode, Some(label), drive)
                     .iter()
@@ -841,7 +841,7 @@ fn partition_drive(drive: &str, layout: &[Partition]) -> Result<()> {
         }
 
         // Use --refresh flag to notify kernel
-        run_cmd("sgdisk", &["--refresh", drive])
+        run_cmd_checked("sgdisk", &["--refresh", drive])
             .map_err(|e| anyhow::anyhow!("sgdisk --refresh failed: {e}"))?;
     } else {
         bail!("sgdisk not available");
@@ -876,7 +876,7 @@ fn format_partition(device: &str, partition: &Partition) -> Result<()> {
                 "Creating BTRFS filesystem with label '{label}' on {device}"
             ));
             let args: Vec<String> = mkfs_args("mkfs.btrfs", device, Some(label));
-            if let Err(e) = run_cmd(
+            if let Err(e) = run_cmd_checked(
                 "mkfs.btrfs",
                 &args.iter().map(String::as_str).collect::<Vec<_>>(),
             ) {
@@ -2132,7 +2132,7 @@ fn install_bootloader(platform: &str, device: &str) -> Result<()> {
                 "--boot-directory=/mnt/root/boot".to_string(),
             ]);
             let host_args_ref: Vec<&str> = host_args.iter().map(String::as_str).collect();
-            run_cmd(&grub_program, &host_args_ref)
+            run_cmd_checked(&grub_program, &host_args_ref)
                 .map_err(|e| anyhow::anyhow!("host grub-install failed: {e}"))?;
             info("✓ Host GRUB EFI installation completed");
         } else {
