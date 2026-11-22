@@ -562,7 +562,7 @@ Expected: valid digests pass, malformed or incorrect digests fail, and all exist
 - [ ] **Step 5: Commit**
 
 ```bash
-git add installer/Cargo.toml installer/src/lib.rs installer/src/main.rs Cargo.lock
+git add installer/Cargo.toml installer/src/lib.rs installer/src/main.rs
 git commit -m "fix: verify and stream Rust installer images"
 ```
 
