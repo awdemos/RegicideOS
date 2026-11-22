@@ -1,4 +1,6 @@
 import os
+import stat
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,6 +58,22 @@ class RootAbTests(unittest.TestCase):
         Path(os.path.join(path, "boot", kernel)).touch()
         Path(os.path.join(path, "boot", initrd)).touch()
         return path
+
+    def _write_root_archive(
+        self, directories: tuple[str, ...], files: tuple[str, ...] = ()
+    ) -> Path:
+        image_file = Path(self.tmpdir.name) / "new-root.tar.xz"
+        with tarfile.open(image_file, "w:xz") as archive:
+            for name in directories:
+                member = tarfile.TarInfo(name)
+                member.type = tarfile.DIRTYPE
+                member.mode = 0o755
+                archive.addfile(member)
+            for name in files:
+                member = tarfile.TarInfo(name)
+                member.size = 0
+                archive.addfile(member)
+        return image_file
 
     def test_read_active_slot_defaults_to_a(self):
         self.assertEqual(root_ab.read_active_slot(), "a")
@@ -200,38 +218,25 @@ class RootAbTests(unittest.TestCase):
 
     def test_install_and_activate_full_cycle(self):
         """End-to-end update: prepare slot, install image, verify, activate."""
-        image_file = Path(self.tmpdir.name) / "new-root.tar.xz"
-        image_file.write_text("")
-
-        def fake_execute(program, args, **kwargs):
-            if program == "btrfs" and args[:2] == ["subvolume", "create"]:
-                os.makedirs(args[-1], exist_ok=True)
-            elif program == "tar":
-                target = args[1]
-                for d in ("usr", "bin", "lib", "etc", "var", "boot"):
-                    os.makedirs(os.path.join(target, d), exist_ok=True)
-                Path(os.path.join(target, "boot", "vmlinuz")).touch()
-                Path(os.path.join(target, "boot", "initramfs.img")).touch()
+        image_file = self._write_root_archive(
+            ("usr", "bin", "lib", "etc", "var", "boot"),
+            ("boot/vmlinuz", "boot/initramfs.img"),
+        )
 
         root_ab.CURRENT_FILE.write_text("a\n")
-        with mock.patch.object(rc, "execute", side_effect=fake_execute):
+        with mock.patch.object(rc, "execute", side_effect=self._fake_execute_makedirs):
             slot = root_ab.install_and_activate(image_file)
         self.assertEqual(slot, "b")
         self.assertEqual(root_ab.read_active_slot(), "b")
+        installed_root = Path(rc.ROOTS_DIR) / "roots_b"
+        self.assertEqual(stat.S_IMODE((installed_root / "usr").stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((installed_root / "boot").stat().st_mode), 0o755)
 
     def test_install_and_activate_dies_when_verification_fails(self):
-        image_file = Path(self.tmpdir.name) / "new-root.tar.xz"
-        image_file.write_text("")
-
-        def fake_execute(program, args, **kwargs):
-            if program == "btrfs" and args[:2] == ["subvolume", "create"]:
-                os.makedirs(args[-1], exist_ok=True)
-            elif program == "tar":
-                target = args[1]
-                os.makedirs(os.path.join(target, "usr"), exist_ok=True)
+        image_file = self._write_root_archive(("usr",))
 
         root_ab.CURRENT_FILE.write_text("a\n")
-        with mock.patch.object(rc, "execute", side_effect=fake_execute):
+        with mock.patch.object(rc, "execute", side_effect=self._fake_execute_makedirs):
             with self.assertRaises(SystemExit):
                 root_ab.install_and_activate(image_file)
 

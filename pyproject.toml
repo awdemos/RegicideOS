@@ -2,7 +2,7 @@
 name = "regicide-update"
 version = "0.1.0"
 description = "Portage-based update and rollback suite for RegicideOS"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
