@@ -1,197 +1,128 @@
 # RegicideOS Project Status
 
-> **Last Updated**: June 30, 2026
-> **Assessment By**: Sisyphus
-> **Methodology**: Source code inspection, build verification, serial-console boot verification
+> **Last Updated**: November 22, 2026
+> **Assessment**: Task 12 source inspection and reproducible host-side tests
+> **Certification boundary**: This is not full production certification. The complete source gate and disposable OS-image certification remain separate Tasks 13 and 14, and bare-metal installation remains unverified.
 
----
+## Current component status
 
-## ⚠️ Critical Finding: Documentation Fiction (RESOLVED)
+| Component | Current source status | Verified evidence | Remaining certification boundary |
+|-----------|-----------------------|-------------------|----------------------------------|
+| Rust installer | Modular implementation with orchestrated install flow in `main.rs` and separate library, command, validation, filesystem, and logging modules | 48 Rust tests pass; 17 active Python installer tests pass | No current bare-metal installation evidence |
+| Image update tools | Mandatory install verification choice, atomic downloads, contained numeric-owner archive extraction, staged transactional handoff | Covered by the complete Python suite | Disposable VM update, rollback, and negative-digest checks pending |
+| BtrMind | Monitoring and optional cleanup with validated configuration, async subprocess deadlines, and explicit privilege checks | 39 Rust tests pass; Python BtrMind tests included below | No service or destructive-action certification on an OS image |
+| Build pipeline | Catalyst/Dagger sources support stage4, SquashFS, QCOW2, and live ISO artifacts | ISO pipeline and asset tests included below | Fresh artifact build, checksums, and boot checks pending Task 14 |
+| COSMIC desktop | `build-system/catalyst/cosmic-overlay/` is populated with COSMIC and dependency ebuilds; finalization enables the greeter | Source overlay and pipeline are present | Fresh COSMIC image and greeter verification pending Task 14 |
+| AI package agent | Not implemented | No current implementation | Future work |
 
-**Multiple project documents previously claimed features that did not exist.** README.md and build-system/README.md have been updated as of June 30, 2026 to reflect what actually builds and boots.
+The previous claims that the ISO was non-existent, the COSMIC overlay was empty, and the installer was a single-file monolith are obsolete. Historical QCOW2 serial-console and greeter results remain historical evidence only; they do not replace fresh image certification for the current source.
 
-Documents previously found to contain aspirational claims presented as fact:
-- `PLANS_OVERVIEW.md` - ~~Claims "85% complete" and "Ready for Phase 4"~~ ✅ Corrected to ~25-30%
-- `DEVELOPMENT_ROADMAP.md` - ~~Claims COSMIC integration is complete~~ ✅ Corrected
-- `README.md` - ✅ Corrected to reflect actual boot status and known blockers
-- `build-system/README.md` - ✅ Corrected with working build commands and current limitations
+## Verified test evidence
 
-**This STATUS.md remains the single source of truth.**
+Commands were run from the repository root on November 22, 2026.
 
----
+| Command | Result |
+|---------|--------|
+| `cargo test -p installer -- --list` | Listed 48 tests: 11 library tests and 37 binary tests, with no doc tests |
+| `cargo build --workspace --release` | Passed; release binaries were written under `.cargo-targets/target/release/` |
+| `test -x .cargo-targets/target/release/installer && test -x .cargo-targets/target/release/btrmind` | Both configured release-binary assertions passed |
+| `./.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml config` and `cleanup` | Both safe smoke commands passed without destructive actions |
+| `cargo test -p installer -p btrmind -- --test-threads=1` | 87 passed, 0 failed: 48 installer tests and 39 BtrMind tests |
+| `uv run --extra dev python -m pytest tests/iso/unit/test_homepage_assets.py tests/installer -v` | 25 passed, 0 failed, 0 skipped |
+| `uv run --extra dev python -m pytest -rs` | 248 passed, 0 failed, 3 skipped |
 
-## 📊 Actual Completion: ~25-30%
+A parallel combined Cargo run exposed an intermittent test-isolation failure in `test_validate_safe_path_nonexistent`. The three safe-path tests share `/tmp/test_base_<process-id>` and can remove one another's directory. The final serial run passed all 87 tests. No installer source was changed in Task 12, so parallel-safe test isolation remains a follow-up for the Task 13 source gate.
 
-### Component Status Matrix
+The complete Python suite's skips are explicit environment or optional-dependency boundaries:
 
-| Component | Claimed | Actual | Evidence |
-|-----------|---------|--------|----------|
-| **BtrMind AI Agent** | Complete | **Real Implementation** | 280 lines, RL loop, 17/17 tests pass |
-| **AI Package Agent** | Complete | **Not Implemented** | No current implementation |
-| **Installer** | Complete | **Working Prototype** | 3,581-line monolith, basic installs work |
-| **Build System** | Complete | **Bootable Images Verified** | `output/regicide-cosmic.qcow2` and `output/regicide-cosmic-enc.qcow2` both reach `regicideos login:`; `systemd-logind` active (running) on both |
-| **COSMIC Desktop** | Complete | **In Progress** | `cosmic-overlay/` now contains ebuilds from `fsvm88/cosmic-overlay` (content-only, no nested `.git`); `cosmic-greeter` is enabled in `stage6-finalize.sh`; a COSMIC-enabled stage4 is being rebuilt via Dagger |
-| **Bootable ISO** | Complete | **Non-existent** | Live SquashFS exists, not yet ISO-hybrid |
-| **Base System Image** | Complete | **Bootable QCOW2** | Stage4 tarball → SquashFS → QCOW2 pipeline works |
-| **Rust Utilities** | Complete | **Via dotfiles only** | eza, bat, fd via overlay |
-| **Documentation** | Complete | **Updated June 30, 2026** | README reflects actual build/boot status |
+- `tests/iso/unit/test_dagger_pipeline_export.py`: the optional `dagger` Python module is unavailable.
+- `tests/regicide_update/test_ab_root_integration.py`: requires root for loop-device mounts.
+- `tests/regicide_update/test_integration.py`: requires root for loop-device mounts.
 
----
+Before deletion, `uv run --extra dev python -m pytest tests/installer -v` reported 17 passed and 27 skipped. All 27 skips came from `test_config_validation.py` and `test_disk_operations.py`, which imported the superseded Python installer. Those two files were removed after confirming current Rust coverage. The active Python installer integration, safety, and Rust CLI suites remain and now report 17 passed with no skips.
 
-## ✅ What Actually Works
+## Installer behavior verified in source and tests
 
-### 1. BtrMind (Real Implementation)
-- **Status**: Working prototype with real RL
-- **Tests**: 17/17 passing
-- **Features**: BTRFS monitoring, DQN learning, autonomous cleanup
-- **Code Quality**: Well-structured, async tokio, proper error handling
-- **Location**: `ai-agents/btrmind/`
+Rust installer tests cover:
 
-### 2. Installer (Basic)
-- **Status**: Works for basic UEFI installs
-- **Features**: LUKS encryption, BTRFS with subvolumes, GRUB bootloader
-- **Issues**: 3,581-line monolith, 48% fix commit rate, unmaintainable
-- **Location**: `installer/src/main.rs`
+- Overflow-safe human-readable size parsing and whole-disk-only target validation.
+- Checked external command failures and safe path validation.
+- LUKS key-file creation, cleanup, wipe failures, and retry behavior.
+- Local image checksum requirements and the explicit development-only unverified override.
+- Remote `Manifest.toml` parsing, including mandatory valid `sha256` values in selected version entries.
+- CLI-over-TOML precedence and checksum/override conflict rejection.
+- Local and remote image staging and verification before partitioning.
+- Download replacement, interruption, digest mismatch, timeout, and staging cleanup behavior.
 
-### 3. Build System (Verified)
-- **Status**: Builds bootable unencrypted and encrypted QCOW2 images
-- **Evidence**: `output/regicide-cosmic.qcow2` and `output/regicide-cosmic-enc.qcow2` both reach `regicideos login:` over the serial console; automated login + `systemctl status systemd-logind` confirms `active (running)` on both
-- **Improvements**: `build-manual.sh` was split into six cacheable stage scripts in `build-system/catalyst/stages/`, and `dagger_pipeline.py` runs each as a separate Dagger `withExec` so later stages can be cached independently.
-- **Known issues**: COSMIC ebuilds are missing from the local overlay; `/var` is now mounted as a real Btrfs subvolume to avoid overlayfs EXDEV errors for `systemd-logind`
-- **Location**: `build-system/catalyst/`, `build-system/dagger_pipeline.py`
+Local verified invocation:
 
----
+```bash
+installer --image /path/to/regicide-cosmic.img --checksum <64-hex-digest> /dev/sdX
+```
 
-## ❌ What's Broken or Missing
+Remote metadata and reachability requests use total deadlines. Image downloads use connection and stalled-response/chunk deadlines, but no total body deadline, so a healthy slow download can continue. Failed downloads preserve an existing destination where applicable, and preflight failures occur before partitioning.
 
-### Critical (Blocks Distribution Status)
+`--allow-unverified` is development-only and must not be presented as the normal production path.
 
-1. **No Bootable ISO**
-   - Cannot prove this is a Linux distribution
-   - Installer has nothing to install
-   - README says "Emergency Refactor in Progress"
+## Image update behavior verified in source and tests
 
-2. **No Working Base Image**
-   - Still depends on Xenia Linux (upstream offline)
-   - Catalyst spec exists but untested
-   - Cannot verify installer works end-to-end
+Normal tarball installation requires an explicit digest:
 
-### High Priority
+```bash
+regicide-image install /path/to/image.tar.xz --checksum <64-hex-digest>
+```
 
-4. **COSMIC Desktop Integration**
-   - `stage4-systemd-cosmic.sh` already runs `systemctl enable cosmic-greeter`
-   - `stage4-systemd-cosmic.spec` already lists `cosmic-base/cosmic-greeter` and related packages
-   - **Blocker**: `build-system/catalyst/cosmic-overlay/` contains only `package.accept_keywords/cosmic`; it has no ebuilds
-   - **Next step**: populate the overlay with ebuilds from the external `fsvm88/cosmic-overlay` (or add that repo to Catalyst's `repos:` list) so Portage can install `cosmic-base/cosmic-greeter`
+The explicit development-only alternative is:
 
-5. **Installer Monolith**
-   - 3,581 lines in single `main.rs`
-   - Handles: partitioning, LUKS, BTRFS, GRUB, chroot, networking, users
-   - Mixed sync/async code
-   - God file anti-pattern
+```bash
+regicide-image install /path/to/image.tar.xz --allow-unverified
+```
 
-6. **Commit History Churn**
-   - 310 total commits
-   - 149 are fix commits (48% fix rate)
-   - 90 commits GRUB/boot related (29%)
-   - 68 commits bind mounts/overlay (22%)
-   - Indicates instability, not progress
+The extraction path rejects absolute paths, traversal, special files, unsafe links, and destination escapes. It extracts with numeric owners into staging on the destination Btrfs filesystem, then transactionally hands off entries. Handoff errors trigger rollback, and incomplete rollback retains the recovery backup. These source tests do not certify update and rollback on a newly built OS image.
 
----
+## BtrMind behavior verified in source and tests
 
-## 🎯 Path to MVP (Minimum Viable Product)
+The installed binary and runtime configuration paths are `/usr/bin/btrmind` and `/etc/btrmind/config.toml`. The source template `config/btrmind.toml` is installed under the runtime name `config.toml`. Repository builds use `.cargo-targets/target/release/btrmind`; `install.sh` derives the repository root from its own location before building and uses absolute source paths for the binary, configuration, and service unit.
 
-To become a real Linux distribution, the project needs:
+The shipped TOML sets `dry_run = true`, and the systemd unit runs as the unprivileged `btrmind` user with:
 
-### Phase 1: Establish Truth (Done)
-- [x] Create honest STATUS.md (this document)
-- [x] Update README.md and build-system/README.md to reflect actual status
-- [ ] Mark PLANS_OVERVIEW.md as aspirational
-- [ ] Archive or tag aspirational specs
+```bash
+btrmind --dry-run --config /etc/btrmind/config.toml run
+```
 
-### Phase 2: Bootable Base System (Done) / Bootable ISO (Next)
-- [x] Test Catalyst stage4 spec
-- [x] Build bootable unencrypted and encrypted QCOW2 images
-- [x] Verify images reach login prompt with `systemd-logind` active
-- [ ] Build ISO-hybrid image from the SquashFS
-- [ ] Test installer on real hardware
+Thus the service is monitor-only by default. Dry-run skips action execution and learning updates. Real cleanup requires `dry_run = false`, reviewed enabled actions, and explicit root invocation:
 
-### Phase 3: Future AI Package Agent (Optional)
-- [ ] Spec a real Portage optimization agent when the base system is stable
-- [ ] Do not add placeholder code; build from a clean spec
+```bash
+sudo btrmind --config /etc/btrmind/config.toml cleanup
+```
 
-### Phase 4: Refactor Installer (Weeks 3-7)
-- [x] Split 3,581-line monolith into modules
-- [ ] Add integration tests
-- [ ] Fix sync/async mixing
-- [ ] Reduce fix commit rate
+BtrMind system commands use asynchronous subprocesses with deadlines. Timed-out children are terminated, and command or action failures are propagated rather than reported as successful cleanup.
 
-### Phase 5: Documentation Audit (Done)
-- [x] Mark all aspirational docs
-- [x] Test Handbook procedures
-- [x] Remove fiction from README
+## Certification still required
 
-**Total MVP Timeline**: 10-14 weeks with focused effort
+### Task 13: complete source gate
 
----
+The following complete gate has not been certified by Task 12:
 
-## 📈 Metrics
+- Workspace formatting and Clippy with warnings denied.
+- Complete Rust workspace tests and release build.
+- Safe compiled BtrMind CLI checks.
+- Syntax and lint review for all shell files changed by the production-readiness plan.
 
-| Metric | Value |
-|--------|-------|
-| Total Commits | 310 |
-| Fix Commits | 149 (48%) |
-| GRUB/Boot Commits | 90 (29%) |
-| Bind Mount Commits | 68 (22%) |
-| Primary Contributor | 208/310 commits (67%) |
-| Lines of Rust Code | ~6,000+ |
-| Working Components | 2 of 8 claimed |
-| Test Coverage | BtrMind good, rest minimal |
+Task 12 ran the installer and BtrMind Rust tests, the complete Python suite, the workspace release build, configured-path assertions, and safe BtrMind CLI smoke commands. It does not claim the remaining Task 13 checks passed.
 
----
+### Task 14: disposable OS-image certification
 
-## 🔍 Risk Assessment
+No fresh current-source OS artifacts were built or exercised in this task. The following remain unverified:
 
-| Risk | Severity | Mitigation |
-|------|----------|------------|
-| No bootable OS | **Critical** | ✅ Bootable QCOW2 images verified; build ISO next |
-| Documentation fiction | **High** | ✅ README and build-system README updated |
-| Installer unmaintainable | **High** | Refactor into modules |
-| COSMIC overlay empty | **High** | Populate with real ebuilds from fsvm88/cosmic-overlay |
-| Single contributor | **Medium** | Reduce scope to match capacity |
-| Commit churn | **Medium** | Comprehensive tests before commits |
+- Stage4, SquashFS, QCOW2, and ISO build completion with recorded SHA256 digests.
+- Disposable ISO and VM boot checks, including the COSMIC greeter.
+- Checksummed A/B image installation, reboot into the standby slot, rollback, and incorrect-digest non-modification checks in a disposable VM.
 
----
+### Bare metal
 
-## 💡 Recommendations
+Bare-metal installer certification is unverified. No real hardware installation, hardware compatibility matrix, or installation success rate is claimed. Source tests, mocked safety tests, and historical VM boots are not substitutes for this evidence.
 
-### Immediate (This Week)
-1. **Stop claiming 85% complete** - It's damaging credibility ✅ README/STATUS updated
-2. **Update all docs** to reflect actual status ✅ README and build-system README updated with verified commands
-3. **Populate COSMIC overlay** - Add real ebuilds so `cosmic-greeter` can be installed and start on boot
+## Release statement
 
-### Short-term (Next Month)
-1. **Build bootable ISO** - Hybrid ISO from the existing SquashFS
-2. **Refactor installer** - Split the monolith
-
-### Long-term (Next Quarter)
-1. **Working ISO** - Downloadable from GitHub releases
-2. **Stable installer** - >95% success rate on tested hardware
-3. **COSMIC Desktop** - Greeter, session, and theming actually installed and launched
-4. **Real AI integration** - BtrMind + future package agent built from a clean spec
-5. **Community** - Contributors need honest onboarding
-
----
-
-## 📝 Notes
-
-- **ARCHITECTURE_ANALYSIS.md** contains the most honest assessment
-- **BtrMind is the crown jewel** - well-built, tested, documented
-- **The installer works** but is a maintenance nightmare
-- **The build system works** - unencrypted and encrypted QCOW2 images build and boot
-- **COSMIC is the next blocker** - greeter is enabled, but ebuilds are missing
-
----
-
-*This document is the single source of truth for RegicideOS project status.*
-*Updated: June 30, 2026*
+RegicideOS has current source-level safety and regression evidence, an implemented ISO-capable build pipeline, and a populated COSMIC overlay. Full production readiness remains unclaimed until Tasks 13 and 14 complete. Bare-metal evidence remains a separate requirement even after disposable image certification.
