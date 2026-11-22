@@ -186,7 +186,9 @@ impl ReinforcementLearner {
         self.update_success_rates(action, reward);
 
         // Save model periodically
-        if self.step_count.is_multiple_of(100) {
+        // Rust 1.70 does not provide usize::is_multiple_of.
+        #[allow(clippy::manual_is_multiple_of)]
+        if self.step_count % 100 == 0 {
             if let Err(e) = self.save_model() {
                 warn!("Failed to save model: {}", e);
             }

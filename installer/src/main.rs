@@ -37,6 +37,35 @@ struct StagedImage {
     path: std::path::PathBuf,
 }
 
+struct StagingRegistration<'a> {
+    active: &'a Mutex<Option<std::path::PathBuf>>,
+    directory: Option<std::path::PathBuf>,
+}
+
+impl<'a> StagingRegistration<'a> {
+    fn new(active: &'a Mutex<Option<std::path::PathBuf>>, directory: std::path::PathBuf) -> Self {
+        *lock_unpoisoned(active) = Some(directory.clone());
+        Self {
+            active,
+            directory: Some(directory),
+        }
+    }
+
+    fn into_directory(mut self) -> std::path::PathBuf {
+        self.directory
+            .take()
+            .expect("staging registration owns its directory")
+    }
+}
+
+impl Drop for StagingRegistration<'_> {
+    fn drop(&mut self) {
+        if self.directory.is_some() {
+            cleanup_staging_directory(self.active);
+        }
+    }
+}
+
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
@@ -1731,43 +1760,43 @@ fn stage_local_image(
     verify_local_image(destination, expected_sha256, allow_unverified)
 }
 
-async fn preflight_root_image_in(config: &Config, staging_root: &Path) -> Result<StagedImage> {
+async fn preflight_root_image_in(
+    config: &Config,
+    staging_root: &Path,
+    active: &Mutex<Option<std::path::PathBuf>>,
+) -> Result<StagedImage> {
     let directory = create_staging_directory(staging_root)?;
-    let path = directory.join("root.img");
-    let result = async {
-        if let Some(local_path) = config.image_path.as_deref() {
-            info(&format!("Staging local root image: {local_path}"));
-            stage_local_image(
-                Path::new(local_path),
-                &path,
-                config.checksum.as_deref(),
-                config.allow_unverified,
-            )?;
-        } else {
-            info("Staging remote root image");
-            let (root_url, expected_sha256) = get_url(config).await?;
-            download_root(&root_url, &expected_sha256, &path).await?;
-        }
-        Ok(())
+    let registration = StagingRegistration::new(active, directory);
+    let path = registration
+        .directory
+        .as_ref()
+        .expect("staging registration owns its directory")
+        .join("root.img");
+    if let Some(local_path) = config.image_path.as_deref() {
+        info(&format!("Staging local root image: {local_path}"));
+        stage_local_image(
+            Path::new(local_path),
+            &path,
+            config.checksum.as_deref(),
+            config.allow_unverified,
+        )?;
+    } else {
+        info("Staging remote root image");
+        let (root_url, expected_sha256) = get_url(config).await?;
+        download_root(&root_url, &expected_sha256, &path).await?;
     }
-    .await;
-    if let Err(primary_error) = result {
-        match fs::remove_dir_all(&directory) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(cleanup_error) => warn(&format!(
-                "Failed to clean root image staging after error {primary_error:#}: {cleanup_error}"
-            )),
-        }
-        return Err(primary_error);
-    }
+    let directory = registration.into_directory();
     Ok(StagedImage { directory, path })
 }
 
 async fn preflight_root_image(config: &Config) -> Result<std::path::PathBuf> {
-    let staged = preflight_root_image_in(config, Path::new("/var/tmp")).await?;
-    *lock_unpoisoned(&ACTIVE_STAGING_DIRECTORY) = Some(staged.directory);
-    Ok(staged.path)
+    let StagedImage { directory, path } =
+        preflight_root_image_in(config, Path::new("/var/tmp"), &ACTIVE_STAGING_DIRECTORY).await?;
+    debug_assert_eq!(
+        lock_unpoisoned(&ACTIVE_STAGING_DIRECTORY).as_ref(),
+        Some(&directory)
+    );
+    Ok(path)
 }
 
 fn cleanup_staging_directory(active: &Mutex<Option<std::path::PathBuf>>) {
@@ -4403,7 +4432,8 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000000"
         config.image_path = Some(source.to_string_lossy().into_owned());
         config.checksum = Some(image_digest(b"image data"));
 
-        let staged = preflight_root_image_in(&config, &staging_root).await?;
+        let active = Mutex::new(None);
+        let staged = preflight_root_image_in(&config, &staging_root, &active).await?;
         assert_ne!(staged.path, source);
         assert_eq!(std::fs::read(&staged.path)?, b"image data");
         assert_eq!(
@@ -4418,11 +4448,12 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000000"
         std::fs::write(&source, b"tampered")?;
         assert_eq!(std::fs::read(&staged.path)?, b"image data");
         std::fs::write(&source, b"image data")?;
-        let second = preflight_root_image_in(&config, &staging_root).await?;
+        let second_active = Mutex::new(None);
+        let second = preflight_root_image_in(&config, &staging_root, &second_active).await?;
         assert_ne!(staged.path, second.path);
 
-        std::fs::remove_dir_all(&staged.directory)?;
-        std::fs::remove_dir_all(&second.directory)?;
+        cleanup_staging_directory(&active);
+        cleanup_staging_directory(&second_active);
         assert!(source.exists());
         std::fs::remove_dir_all(directory)?;
         Ok(())
@@ -4439,11 +4470,13 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000000"
         config.image_path = Some(source.to_string_lossy().into_owned());
         config.checksum = Some("0".repeat(64));
 
-        assert!(preflight_root_image_in(&config, &staging_root)
+        let active = Mutex::new(None);
+        assert!(preflight_root_image_in(&config, &staging_root, &active)
             .await
             .is_err());
         assert_eq!(std::fs::read(&source)?, b"image data");
         assert_eq!(std::fs::read_dir(&staging_root)?.count(), 0);
+        assert!(lock_unpoisoned(&active).is_none());
         std::fs::remove_dir_all(directory)?;
         Ok(())
     }
@@ -4536,12 +4569,197 @@ checksum = "0000000000000000000000000000000000000000000000000000000000000000"
         let mut config = manifest_config();
         config.repository = repository;
 
-        let staged = preflight_root_image_in(&config, &staging_root).await?;
+        let active = Mutex::new(None);
+        let staged = preflight_root_image_in(&config, &staging_root, &active).await?;
         server.await?;
         assert_eq!(std::fs::read(&staged.path)?, b"image data");
 
-        std::fs::remove_dir_all(staged.directory)?;
+        cleanup_staging_directory(&active);
         std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn preflight_registers_staging_before_download_completes() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let directory = test_directory("registered-preflight")?;
+        let staging_root = directory.join("staging");
+        std::fs::create_dir(&staging_root)?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let repository = format!("http://{address}/");
+        let manifest = format!(
+            "[cosmic-desktop.versions.main]\nurl = \"{repository}root.img\"\nsha256 = \"{}\"\n",
+            image_digest(b"image data")
+        );
+        let manifest_response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{manifest}",
+            manifest.len()
+        );
+        let (image_requested_tx, image_requested_rx) = tokio::sync::oneshot::channel();
+        let (release_image_tx, release_image_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut manifest_socket, _) = listener.accept().await.expect("manifest accepted");
+            let mut request = [0_u8; 1024];
+            let _ = manifest_socket.read(&mut request).await;
+            manifest_socket
+                .write_all(manifest_response.as_bytes())
+                .await
+                .expect("manifest response written");
+
+            let (mut image_socket, _) = listener.accept().await.expect("image accepted");
+            let _ = image_socket.read(&mut request).await;
+            image_socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n")
+                .await
+                .expect("image headers written");
+            image_requested_tx
+                .send(())
+                .expect("image request notification sent");
+            release_image_rx.await.expect("image release received");
+            image_socket
+                .write_all(b"image data")
+                .await
+                .expect("image body written");
+        });
+        let mut config = manifest_config();
+        config.repository = repository;
+        let active = Arc::new(Mutex::new(None));
+        let task_active = Arc::clone(&active);
+        let task_staging_root = staging_root.clone();
+        let preflight = tokio::spawn(async move {
+            preflight_root_image_in(&config, &task_staging_root, &task_active).await
+        });
+
+        image_requested_rx.await?;
+        let registered = lock_unpoisoned(&active)
+            .clone()
+            .expect("staging must be registered during download");
+        assert!(registered.starts_with(&staging_root));
+        assert!(registered.exists());
+
+        release_image_tx
+            .send(())
+            .expect("image response release sent");
+        let staged = preflight.await.expect("preflight task joined")?;
+        server.await?;
+        assert_eq!(lock_unpoisoned(&active).as_ref(), Some(&staged.directory));
+        assert_eq!(std::fs::read(&staged.path)?, b"image data");
+
+        cleanup_staging_directory(&active);
+        assert!(!staged.directory.exists());
+        assert!(lock_unpoisoned(&active).is_none());
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelled_preflight_removes_registered_partial_staging() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let directory = test_directory("cancelled-preflight")?;
+        let original = directory.join("original.img");
+        std::fs::write(&original, b"original image")?;
+        let staging_root = directory.join("staging");
+        std::fs::create_dir(&staging_root)?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let repository = format!("http://{address}/");
+        let complete_image = b"partial image data";
+        let manifest = format!(
+            "[cosmic-desktop.versions.main]\nurl = \"{repository}root.img\"\nsha256 = \"{}\"\n",
+            image_digest(complete_image)
+        );
+        let manifest_response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{manifest}",
+            manifest.len()
+        );
+        let image_headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            complete_image.len()
+        );
+        let (partial_sent_tx, partial_sent_rx) = tokio::sync::oneshot::channel();
+        let (release_image_tx, release_image_rx) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut manifest_socket, _) = listener.accept().await.expect("manifest accepted");
+            let mut request = [0_u8; 1024];
+            let _ = manifest_socket.read(&mut request).await;
+            manifest_socket
+                .write_all(manifest_response.as_bytes())
+                .await
+                .expect("manifest response written");
+
+            let (mut image_socket, _) = listener.accept().await.expect("image accepted");
+            let _ = image_socket.read(&mut request).await;
+            image_socket
+                .write_all(image_headers.as_bytes())
+                .await
+                .expect("image headers written");
+            image_socket
+                .write_all(b"partial")
+                .await
+                .expect("partial image written");
+            partial_sent_tx
+                .send(())
+                .expect("partial image notification sent");
+            release_image_rx.await.expect("image release received");
+            let _ = image_socket.write_all(b" image data").await;
+        });
+        let mut config = manifest_config();
+        config.repository = repository;
+        let active = Arc::new(Mutex::new(None));
+        let task_active = Arc::clone(&active);
+        let task_staging_root = staging_root.clone();
+        let preflight = tokio::spawn(async move {
+            preflight_root_image_in(&config, &task_staging_root, &task_active).await
+        });
+
+        partial_sent_rx.await?;
+        let registered = lock_unpoisoned(&active)
+            .clone()
+            .expect("staging must be registered during download");
+        let partial_path = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            loop {
+                let partial = std::fs::read_dir(&registered)
+                    .expect("registered staging must be readable")
+                    .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                    .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("tmp"))
+                    .find(|path| path.metadata().map(|meta| meta.len() > 0).unwrap_or(false));
+                if let Some(path) = partial {
+                    break path;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert_eq!(std::fs::read(&partial_path)?, b"partial");
+
+        preflight.abort();
+        let join_error = preflight.await.expect_err("cancelled preflight must join");
+        assert!(join_error.is_cancelled());
+        tokio::task::yield_now().await;
+
+        let staging_removed = !registered.exists();
+        let partial_removed = !partial_path.exists();
+        let registry_cleared = lock_unpoisoned(&active).is_none();
+        let original_after_cancellation = std::fs::read(&original)?;
+        release_image_tx
+            .send(())
+            .expect("image response release sent");
+        server.await?;
+        if !staging_removed || !registry_cleared {
+            cleanup_staging_directory(&active);
+        }
+        std::fs::remove_dir_all(directory)?;
+
+        assert!(staging_removed, "cancelled staging directory was retained");
+        assert!(partial_removed, "cancelled partial image was retained");
+        assert!(
+            registry_cleared,
+            "cancelled staging registration was retained"
+        );
+        assert_eq!(original_after_cancellation, b"original image");
         Ok(())
     }
 
