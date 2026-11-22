@@ -257,6 +257,8 @@ async fn main() -> Result<()> {
         info!("Running in DRY-RUN mode - no actions will be executed");
     }
 
+    config.validate().context("Invalid BtrMind configuration")?;
+
     let mut agent = BtrMindAgent::new(config)?;
 
     match cli.command {
