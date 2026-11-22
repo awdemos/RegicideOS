@@ -1205,8 +1205,8 @@ Run:
 
 ```bash
 cargo build --workspace --release
-./target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml config
-./target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml cleanup
+./.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml config
+./.cargo-targets/target/release/btrmind --dry-run --config ai-agents/btrmind/config/btrmind.toml cleanup
 ```
 
 Expected: build exits zero and both BtrMind commands succeed without destructive actions.
