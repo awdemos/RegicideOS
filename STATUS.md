@@ -1,8 +1,8 @@
 # RegicideOS Project Status
 
 > **Last Updated**: November 22, 2026
-> **Assessment**: Task 13 complete source gate passed
-> **Certification boundary**: This is not full production certification. Disposable OS-image certification remains Task 14, and bare-metal installation remains unverified.
+> **Assessment**: Task 13 complete source gate passed; Task 14 blocked before image build by unavailable rootful container runtime
+> **Certification boundary**: This is not full production certification. Disposable OS-image certification is blocked by the missing Docker daemon socket, and bare-metal installation remains unverified.
 
 ## Current component status
 
@@ -11,8 +11,8 @@
 | Rust installer | Modular implementation with orchestrated install flow in `main.rs` and separate library, command, validation, filesystem, and logging modules | 50 Rust tests pass; 17 active Python installer tests pass | No current bare-metal installation evidence |
 | Image update tools | Mandatory install verification choice, atomic downloads, contained numeric-owner archive extraction, staged transactional handoff | Covered by the complete Python suite | Disposable VM update, rollback, and negative-digest checks pending |
 | BtrMind | Monitoring and optional cleanup with validated configuration, async subprocess deadlines, and explicit privilege checks | 39 Rust tests pass; Python BtrMind tests included below | No service or destructive-action certification on an OS image |
-| Build pipeline | Catalyst/Dagger sources support stage4, SquashFS, QCOW2, and live ISO artifacts | ISO pipeline and asset tests included below | Fresh artifact build, checksums, and boot checks pending Task 14 |
-| COSMIC desktop | `build-system/catalyst/cosmic-overlay/` is populated with COSMIC and dependency ebuilds; finalization enables the greeter | Source overlay and pipeline are present | Fresh COSMIC image and greeter verification pending Task 14 |
+| Build pipeline | Catalyst/Dagger sources support stage4, SquashFS, QCOW2, and live ISO artifacts | ISO pipeline and asset tests included below | Task 14 build blocked by missing `/var/run/docker.sock`; fresh artifacts, checksums, and boot checks remain unverified |
+| COSMIC desktop | `build-system/catalyst/cosmic-overlay/` is populated with COSMIC and dependency ebuilds; finalization enables the greeter | Source overlay and pipeline are present | Fresh COSMIC image and greeter verification blocked with the Task 14 image build |
 | AI package agent | Not implemented | No current implementation | Future work |
 
 The previous claims that the ISO was non-existent, the COSMIC overlay was empty, and the installer was a single-file monolith are obsolete. Historical QCOW2 serial-console and greeter results remain historical evidence only; they do not replace fresh image certification for the current source.
@@ -45,6 +45,45 @@ The complete Python suite's skips are explicit environment or optional-dependenc
 - `tests/regicide_update/test_integration.py`: requires root for loop-device mounts.
 
 Before deletion, `uv run --extra dev python -m pytest tests/installer -v` reported 17 passed and 27 skipped. All 27 skips came from `test_config_validation.py` and `test_disk_operations.py`, which imported the superseded Python installer. Those two files were removed after confirming current Rust coverage. The active Python installer integration, safety, and Rust CLI suites remain and now report 17 passed with no skips.
+
+## Task 14 disposable OS-image certification attempt
+
+The required facility checks were run from the repository root on November 22, 2026. Exact results, with terminal color codes omitted, were:
+
+| Command | Exit status | Exact output |
+|---------|-------------|--------------|
+| `./scripts/check-container-runtime.sh` | 0 | `[INFO] Container runtime: unknown (default context)` |
+| `command -v dagger` | 0 | `/home/a/.local/bin/dagger` |
+| `command -v qemu-system-x86_64` | 0 | `/home/a/.local/bin/qemu-system-x86_64` |
+
+The runtime script exits successfully for anything other than detected rootless Podman. Its `unknown` result did not establish that a rootful daemon was reachable. The requested build command was therefore attempted:
+
+```bash
+DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --iso --skip-sign
+```
+
+It exited 1 after 0.842 seconds, before any image build stage. The exact Dagger connection failure was:
+
+```text
+1   : connect ERROR [0.0s]
+1   : ! start engine: failed to run command [docker version]: exit status 1
+2   : ┆ exec docker version ERROR [0.0s]
+2   : ┆ ! failed to run command [docker version]: exit status 1
+2   : ┆ [0.0s] | failed to connect to the docker API at unix:///var/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /var/run/docker.sock: connect: no such file or directory
+```
+
+**Certification blocker:** a reachable rootful Docker-compatible container runtime is unavailable at `unix:///var/run/docker.sock`. Dagger and QEMU are installed, but Dagger cannot start its engine. No runtime startup, alternate socket, privilege escalation, or other infrastructure workaround was attempted.
+
+The output directory contained only the captured build log after this failure. No fresh stage4, SquashFS, QCOW2, or ISO artifact was produced, so there are no Task 14 SHA-256 artifact checksums to record. Historical or stale artifacts were not substituted.
+
+The following downstream checks were not run because Task 14 requires stopping after an infrastructure blocker:
+
+- `./tests/run-iso-tests.sh`
+- `sudo ./build-system/catalyst/stages/stage8-vm-test.sh`
+- Unencrypted and encrypted VM boot, login, `systemd-logind`, COSMIC greeter, and networking checks
+- Checksummed A/B update, reboot, health and active-slot checks, rollback, and incorrect-digest preservation in a disposable VM
+
+There is no new VM console evidence and no disposable image certification pass to claim.
 
 ## Installer behavior verified in source and tests
 
@@ -107,11 +146,13 @@ BtrMind system commands use asynchronous subprocesses with deadlines. Timed-out 
 
 ### Task 14: disposable OS-image certification
 
-No fresh current-source OS artifacts were built or exercised in this task. The following remain unverified:
+Task 14 is blocked before the image build by the missing Docker daemon socket documented above. No fresh current-source OS artifacts were built or exercised. The following remain unverified:
 
 - Stage4, SquashFS, QCOW2, and ISO build completion with recorded SHA256 digests.
-- Disposable ISO and VM boot checks, including the COSMIC greeter.
-- Checksummed A/B image installation, reboot into the standby slot, rollback, and incorrect-digest non-modification checks in a disposable VM.
+- ISO safety test execution for this task and disposable unencrypted and encrypted VM boot checks, including login, `systemd-logind`, COSMIC greeter, and networking.
+- Checksummed A/B image installation, reboot into the standby slot, system health and active-slot verification, rollback, and incorrect-digest non-modification checks in a disposable VM.
+
+Certification can resume with the same requested commands after a reachable rootful container runtime is provided. Infrastructure availability must be demonstrated by a successful Dagger connection and build, not inferred from the preliminary runtime script alone.
 
 ### Bare metal
 
@@ -119,4 +160,4 @@ Bare-metal installer certification is unverified. No real hardware installation,
 
 ## Release statement
 
-RegicideOS has passed the complete Task 13 source gate and has an implemented ISO-capable build pipeline and populated COSMIC overlay. No source-gate environment blockers remain. The three Python skips are limited to the optional Dagger dependency and root/loop integration facilities listed above. Full production readiness remains unclaimed until Task 14 disposable OS-image certification completes. Bare-metal evidence remains a separate requirement even after disposable image certification.
+RegicideOS has passed the complete Task 13 source gate and has an implemented ISO-capable build pipeline and populated COSMIC overlay. Task 14 was attempted on November 22, 2026, but is explicitly blocked before image creation because Dagger cannot connect to a rootful container runtime at `/var/run/docker.sock`. Full production readiness and disposable OS-image certification remain unclaimed. Bare-metal evidence remains a separate requirement even after disposable image certification.
