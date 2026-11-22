@@ -1,18 +1,21 @@
 use anyhow::{bail, Context, Result};
 use clap::{Arg, Command};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use tokio::io::AsyncWriteExt;
 
 // Import from lib module
 use installer::{
     check_username, get_flatpak_packages, get_fs, get_package_sets, is_efi, Config, Partition,
 };
 
+#[allow(dead_code)]
 mod commands;
 mod filesystem;
 mod logging;
@@ -26,6 +29,13 @@ use logging::{die, info, print_banner, warn, Colours};
 use std::sync::Mutex;
 
 static ACTIVE_KEYFILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+static ACTIVE_STAGING_DIRECTORY: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+#[derive(Debug)]
+struct StagedImage {
+    directory: std::path::PathBuf,
+    path: std::path::PathBuf,
+}
 
 fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -524,12 +534,24 @@ fn get_drives() -> Result<Vec<String>> {
     Ok(drives)
 }
 
-async fn check_url(url: &str) -> bool {
+async fn check_url_with_client(client: &reqwest::Client, url: &str) -> bool {
     let manifest_url = format!("{url}Manifest.toml");
-    match reqwest::get(&manifest_url).await {
+    match client.get(&manifest_url).send().await {
         Ok(response) => response.status().is_success(),
         Err(_) => {
             warn("URL entered is not reachable, or there is no Manifest.toml available. Please try again.");
+            false
+        }
+    }
+}
+
+async fn check_url(url: &str) -> bool {
+    match manifest_client() {
+        Ok(client) => check_url_with_client(&client, url).await,
+        Err(error) => {
+            warn(&format!(
+                "Could not configure repository HTTP client: {error}"
+            ));
             false
         }
     }
@@ -1216,7 +1238,8 @@ fn format_drive(drive: &str, layout: &[Partition]) -> Result<()> {
                 let label = partition.label.as_deref().unwrap_or("");
                 let args = mkfs_args("mkfs.ext4", current_name, Some(label));
                 let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-                let success = matches!(run_cmd("mkfs.ext4", &arg_refs), Ok(o) if o.status.success());
+                let success =
+                    matches!(run_cmd("mkfs.ext4", &arg_refs), Ok(o) if o.status.success());
 
                 if !success {
                     // If formatting fails, try a more aggressive approach
@@ -1226,8 +1249,7 @@ fn format_drive(drive: &str, layout: &[Partition]) -> Result<()> {
                     let mut alt_args = mkfs_args("mkfs.ext4", current_name, Some(label));
                     alt_args.push("-E".to_string());
                     alt_args.push("lazy_itable_init".to_string());
-                    let alt_refs: Vec<&str> =
-                        alt_args.iter().map(String::as_str).collect();
+                    let alt_refs: Vec<&str> = alt_args.iter().map(String::as_str).collect();
 
                     match run_cmd("mkfs.ext4", &alt_refs) {
                         Ok(o) if o.status.success() => {
@@ -1515,9 +1537,29 @@ fn chroot_with_output(command: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-async fn get_manifest(repository: &str) -> Result<toml::Value> {
+fn manifest_client_with_timeouts(
+    connect_timeout: std::time::Duration,
+    total_timeout: std::time::Duration,
+) -> Result<reqwest::Client> {
+    Ok(reqwest::Client::builder()
+        .connect_timeout(connect_timeout)
+        .timeout(total_timeout)
+        .build()?)
+}
+
+fn manifest_client() -> Result<reqwest::Client> {
+    manifest_client_with_timeouts(
+        std::time::Duration::from_secs(5),
+        std::time::Duration::from_secs(15),
+    )
+}
+
+async fn get_manifest_with_client(
+    client: &reqwest::Client,
+    repository: &str,
+) -> Result<toml::Value> {
     let manifest_url = format!("{repository}Manifest.toml");
-    let response = reqwest::get(&manifest_url).await?;
+    let response = client.get(&manifest_url).send().await?;
     if !response.status().is_success() {
         bail!(
             "Repository returned HTTP {} for Manifest.toml",
@@ -1527,6 +1569,10 @@ async fn get_manifest(repository: &str) -> Result<toml::Value> {
     let content = response.text().await?;
     let manifest: toml::Value = toml::from_str(&content)?;
     Ok(manifest)
+}
+
+async fn get_manifest(repository: &str) -> Result<toml::Value> {
+    get_manifest_with_client(&manifest_client()?, repository).await
 }
 
 async fn get_flavours(repository: &str) -> Result<Vec<String>> {
@@ -1597,10 +1643,160 @@ async fn get_releases(repository: &str, flavour: &str) -> Result<Vec<String>> {
     Ok(releases)
 }
 
-async fn get_url(config: &Config) -> Result<String> {
-    let manifest = get_manifest(&config.repository).await?;
+fn normalize_sha256(value: &str) -> Result<String> {
+    let normalized = value.trim().to_ascii_lowercase();
+    if normalized.len() != 64 || !normalized.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        bail!("Expected SHA256 must contain exactly 64 hexadecimal characters");
+    }
+    Ok(normalized)
+}
 
-    // Navigate to the version entry for the selected flavour and release branch
+fn verify_file_sha256(path: &Path, expected: &str) -> Result<()> {
+    let expected = normalize_sha256(expected)?;
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 1024 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    let actual = format!("{:x}", hasher.finalize());
+    if actual != expected {
+        bail!(
+            "SHA256 mismatch for {}",
+            logging::sanitize_error_message(&path.display().to_string())
+        );
+    }
+    Ok(())
+}
+
+fn verify_local_image(
+    path: &Path,
+    expected_sha256: Option<&str>,
+    allow_unverified: bool,
+) -> Result<()> {
+    if let Some(expected_sha256) = expected_sha256 {
+        return verify_file_sha256(path, expected_sha256);
+    }
+    if allow_unverified {
+        warn("UNVERIFIED: Using local root image without SHA256 verification");
+        return Ok(());
+    }
+    bail!("Local root image requires a SHA256 checksum or --allow-unverified")
+}
+
+fn create_staging_directory(staging_root: &Path) -> Result<std::path::PathBuf> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    for _ in 0..32 {
+        let directory = staging_root.join(format!(
+            ".regicideos-image-{}-{:032x}",
+            std::process::id(),
+            rand::random::<u128>()
+        ));
+        let mut builder = fs::DirBuilder::new();
+        builder.mode(0o700);
+        match builder.create(&directory) {
+            Ok(()) => {
+                fs::set_permissions(&directory, fs::Permissions::from_mode(0o700))?;
+                return Ok(directory);
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+    bail!("Could not allocate a unique root image staging directory")
+}
+
+fn stage_local_image(
+    source: &Path,
+    destination: &Path,
+    expected_sha256: Option<&str>,
+    allow_unverified: bool,
+) -> Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut source_file = fs::File::open(source)?;
+    let mut staged_file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(destination)?;
+    io::copy(&mut source_file, &mut staged_file)?;
+    staged_file.sync_all()?;
+    drop(staged_file);
+    verify_local_image(destination, expected_sha256, allow_unverified)
+}
+
+async fn preflight_root_image_in(config: &Config, staging_root: &Path) -> Result<StagedImage> {
+    let directory = create_staging_directory(staging_root)?;
+    let path = directory.join("root.img");
+    let result = async {
+        if let Some(local_path) = config.image_path.as_deref() {
+            info(&format!("Staging local root image: {local_path}"));
+            stage_local_image(
+                Path::new(local_path),
+                &path,
+                config.checksum.as_deref(),
+                config.allow_unverified,
+            )?;
+        } else {
+            info("Staging remote root image");
+            let (root_url, expected_sha256) = get_url(config).await?;
+            download_root(&root_url, &expected_sha256, &path).await?;
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(primary_error) = result {
+        match fs::remove_dir_all(&directory) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(cleanup_error) => warn(&format!(
+                "Failed to clean root image staging after error {primary_error:#}: {cleanup_error}"
+            )),
+        }
+        return Err(primary_error);
+    }
+    Ok(StagedImage { directory, path })
+}
+
+async fn preflight_root_image(config: &Config) -> Result<std::path::PathBuf> {
+    let staged = preflight_root_image_in(config, Path::new("/var/tmp")).await?;
+    *lock_unpoisoned(&ACTIVE_STAGING_DIRECTORY) = Some(staged.directory);
+    Ok(staged.path)
+}
+
+fn cleanup_staging_directory(active: &Mutex<Option<std::path::PathBuf>>) {
+    let directory = lock_unpoisoned(active).clone();
+    let Some(directory) = directory else {
+        return;
+    };
+    match fs::remove_dir_all(&directory) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            warn(&format!(
+                "Failed to clean root image staging directory {}: {error}",
+                logging::sanitize_error_message(&directory.display().to_string())
+            ));
+            return;
+        }
+    }
+    let mut guard = lock_unpoisoned(active);
+    if guard.as_ref() == Some(&directory) {
+        *guard = None;
+    }
+}
+
+fn cleanup_staged_image() {
+    cleanup_staging_directory(&ACTIVE_STAGING_DIRECTORY);
+}
+
+fn image_url_from_manifest(config: &Config, manifest: &toml::Value) -> Result<(String, String)> {
     let version_entry = manifest
         .get(&config.flavour)
         .and_then(|f| f.as_table())
@@ -1608,16 +1804,25 @@ async fn get_url(config: &Config) -> Result<String> {
         .and_then(|v| v.as_table())
         .and_then(|v| v.get(&config.release_branch))
         .and_then(|r| r.as_table());
+    let expected_sha256 = version_entry
+        .and_then(|r| r.get("sha256"))
+        .and_then(|digest| digest.as_str())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "Could not find 'sha256' in manifest for flavour '{}' branch '{}'",
+                config.flavour,
+                config.release_branch
+            )
+        })
+        .and_then(normalize_sha256)?;
 
-    // If a direct URL is provided in the manifest, use it as-is (supports any host: GitHub Releases, Proton Drive, S3, etc.)
     if let Some(url) = version_entry
         .and_then(|r| r.get("url"))
         .and_then(|u| u.as_str())
     {
-        return Ok(url.to_string());
+        return Ok((url.to_string(), expected_sha256));
     }
 
-    // Fall back to the legacy relative-path format: {repo}{arch}/{branch}/{filename}
     let arch = if cfg!(target_arch = "x86_64") {
         "amd64"
     } else if cfg!(target_arch = "aarch64") {
@@ -1630,9 +1835,12 @@ async fn get_url(config: &Config) -> Result<String> {
         .and_then(|r| r.get("filename"))
         .and_then(|f| f.as_str())
     {
-        Ok(format!(
-            "{}{}/{}/{}",
-            config.repository, arch, config.release_branch, filename
+        Ok((
+            format!(
+                "{}{}/{}/{}",
+                config.repository, arch, config.release_branch, filename
+            ),
+            expected_sha256,
         ))
     } else {
         bail!(
@@ -1641,6 +1849,11 @@ async fn get_url(config: &Config) -> Result<String> {
             config.release_branch
         )
     }
+}
+
+async fn get_url(config: &Config) -> Result<(String, String)> {
+    let manifest = get_manifest(&config.repository).await?;
+    image_url_from_manifest(config, &manifest)
 }
 
 fn find_partition_by_label(label: &str, drive: &str) -> Result<String> {
@@ -1857,37 +2070,98 @@ fn step3_native_mount(drive: &str) -> Result<()> {
     Ok(())
 }
 
-async fn download_root(url: &str) -> Result<()> {
-    let root_img_path = "/mnt/gentoo/root.img";
+fn create_unique_temp_file(parent: &Path) -> Result<(std::path::PathBuf, fs::File)> {
+    use std::os::unix::fs::OpenOptionsExt;
 
-    // Remove existing file if present
-    if Path::new(root_img_path).exists() {
-        safe_remove_file(root_img_path, "/mnt/gentoo")?;
+    for _ in 0..32 {
+        let path = parent.join(format!(
+            ".root.img.{}.{:032x}.tmp",
+            std::process::id(),
+            rand::random::<u128>()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+        {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
     }
+    bail!("Could not allocate a unique root image temporary file")
+}
 
+async fn download_root_with_timeouts(
+    url: &str,
+    expected_sha256: &str,
+    destination: &Path,
+    connect_timeout: std::time::Duration,
+    chunk_timeout: std::time::Duration,
+) -> Result<()> {
+    let expected_sha256 = normalize_sha256(expected_sha256)?;
+    let parent = destination
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("Root image destination must have a parent directory"))?;
+    let (temporary_path, temporary_file) = create_unique_temp_file(parent)?;
     info(&format!("Downloading RegicideOS root image from {url}"));
-    let response = reqwest::get(url).await?;
-
-    if !response.status().is_success() {
-        bail!("Failed to download root image: HTTP {}", response.status());
+    let result = async {
+        let client = reqwest::Client::builder()
+            .connect_timeout(connect_timeout)
+            .build()?;
+        let mut response = tokio::time::timeout(chunk_timeout, client.get(url).send())
+            .await
+            .map_err(|_| anyhow::anyhow!("Timed out waiting for root image response headers"))??
+            .error_for_status()?;
+        let mut file = tokio::fs::File::from_std(temporary_file);
+        let mut hasher = Sha256::new();
+        let mut total = 0_u64;
+        loop {
+            let chunk = tokio::time::timeout(chunk_timeout, response.chunk())
+                .await
+                .map_err(|_| anyhow::anyhow!("Timed out waiting for root image data"))??;
+            let Some(chunk) = chunk else {
+                break;
+            };
+            hasher.update(&chunk);
+            file.write_all(&chunk).await?;
+            total += chunk.len() as u64;
+        }
+        file.sync_all().await?;
+        if total == 0 {
+            bail!("Downloaded root image is empty");
+        }
+        if format!("{:x}", hasher.finalize()) != expected_sha256 {
+            bail!("Downloaded root image SHA256 mismatch");
+        }
+        tokio::fs::rename(&temporary_path, destination).await?;
+        info(&format!("Downloaded {total} bytes"));
+        Ok(())
     }
-
-    let bytes = response.bytes().await?;
-
-    if bytes.is_empty() {
-        bail!("Downloaded root image is empty");
+    .await;
+    if let Err(primary_error) = result {
+        match tokio::fs::remove_file(&temporary_path).await {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(cleanup_error) => warn(&format!(
+                "Failed to remove temporary root image after error {primary_error:#}: {cleanup_error}"
+            )),
+        }
+        return Err(primary_error);
     }
-
-    safe_write_file(root_img_path, &bytes, "/mnt/gentoo")?;
-
-    // Verify the file was written and has content
-    let metadata = fs::metadata(root_img_path)?;
-    if metadata.len() == 0 {
-        bail!("Root image file is empty after download");
-    }
-
-    info(&format!("Downloaded {} bytes", metadata.len()));
     Ok(())
+}
+
+async fn download_root(url: &str, expected_sha256: &str, destination: &Path) -> Result<()> {
+    download_root_with_timeouts(
+        url,
+        expected_sha256,
+        destination,
+        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(30),
+    )
+    .await
 }
 
 fn verify_grub_environment(drive: &str) -> Result<()> {
@@ -2751,19 +3025,13 @@ menuentry "RegicideOS (Verbose)" {{
     Ok(())
 }
 
-async fn mount_root_image(config: &Config) -> Result<()> {
-    // Determine root image path: local or downloaded
-    let root_img_path = if let Some(ref local_path) = config.image_path {
-        info(&format!("Using local root image: {local_path}"));
-        local_path.clone()
-    } else {
-        // Download root.img as overlay template AFTER native mount is ready
-        info("Downloading root image for overlay template");
-        let root_url = get_url(config).await?;
-        download_root(&root_url).await?;
-        "/mnt/gentoo/root.img".to_string()
-    };
-
+fn mount_root_image(config: &Config, root_img_path: &Path) -> Result<()> {
+    let root_img_path = root_img_path
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("Staged root image path is not valid UTF-8"))?;
+    info(&format!(
+        "Using verified staged root image: {root_img_path}"
+    ));
     let layout_name = &config.filesystem;
     info("Mounting overlays & home");
 
@@ -3325,6 +3593,7 @@ fn cleanup_on_failure() {
     let _ = execute("umount -R /mnt/root 2>/dev/null");
     let _ = execute("umount /mnt/gentoo 2>/dev/null");
     let _ = execute("umount /mnt/temp_btrfs 2>/dev/null");
+    let _ = execute("umount /mnt/rootimg 2>/dev/null");
 
     // Close LUKS devices
     let _ = execute("cryptsetup close regicideos 2>/dev/null");
@@ -3333,6 +3602,7 @@ fn cleanup_on_failure() {
     let _ = safe_remove_dir_all("/mnt/temp_btrfs", "/mnt");
     let _ = safe_remove_dir_all("/mnt/gentoo", "/mnt");
     let _ = safe_remove_dir_all("/mnt/root", "/mnt");
+    cleanup_staged_image();
 
     info("Cleanup completed");
 }
@@ -3352,21 +3622,15 @@ async fn main() -> Result<()> {
     with_failure_cleanup(run_installer().await, cleanup_on_failure)
 }
 
-async fn run_installer() -> Result<()> {
-    // Set up cleanup handler
-    let cleanup_flag = Arc::new(AtomicBool::new(false));
-    let cleanup_flag_clone = cleanup_flag.clone();
-
-    ctrlc::set_handler(move || {
-        if !cleanup_flag_clone.load(Ordering::Relaxed) {
-            cleanup_flag_clone.store(true, Ordering::Relaxed);
-            cleanup_on_failure();
-            std::process::exit(1);
-        }
-    })
-    .expect("Error setting Ctrl-C handler");
-    let matches = Command::new("RegicideOS Installer")
+fn installer_command() -> Command {
+    Command::new("RegicideOS Installer")
         .about("Program to install RegicideOS")
+        .arg(
+            Arg::new("drive")
+                .value_name("DRIVE")
+                .index(1)
+                .help("Whole-disk installation target, for example /dev/sdX"),
+        )
         .arg(
             Arg::new("config")
                 .short('c')
@@ -3381,11 +3645,131 @@ async fn run_installer() -> Result<()> {
                 .value_name("PATH")
                 .help("Install from a local SquashFS image instead of downloading from a remote repository"),
         )
-        .get_matches();
+        .arg(
+            Arg::new("checksum")
+                .long("checksum")
+                .value_name("SHA256")
+                .conflicts_with("allow_unverified")
+                .help("Expected SHA256 digest for a local root image"),
+        )
+        .arg(
+            Arg::new("allow_unverified")
+                .long("allow-unverified")
+                .action(clap::ArgAction::SetTrue)
+                .conflicts_with("checksum")
+                .help("Development override: allow a local root image without SHA256 verification"),
+        )
+}
+
+fn config_from_matches(matches: &clap::ArgMatches) -> Config {
+    Config {
+        drive: matches
+            .get_one::<String>("drive")
+            .cloned()
+            .unwrap_or_default(),
+        repository: String::new(),
+        flavour: String::new(),
+        release_branch: String::new(),
+        filesystem: String::new(),
+        username: String::new(),
+        applications: String::new(),
+        image_path: matches.get_one::<String>("image").cloned(),
+        checksum: matches.get_one::<String>("checksum").cloned(),
+        allow_unverified: matches.get_flag("allow_unverified"),
+    }
+}
+
+fn merge_config(mut config: Config, config_toml: &toml::Value) -> Result<Config> {
+    if config.drive.is_empty() {
+        if let Some(drive) = config_toml.get("drive").and_then(|value| value.as_str()) {
+            config.drive = drive.to_string();
+        }
+    }
+    if config.repository.is_empty() {
+        if let Some(repository) = config_toml
+            .get("repository")
+            .and_then(|value| value.as_str())
+        {
+            config.repository = repository.to_string();
+        }
+    }
+    if config.flavour.is_empty() {
+        if let Some(flavour) = config_toml.get("flavour").and_then(|value| value.as_str()) {
+            config.flavour = flavour.to_string();
+        }
+    }
+    if config.release_branch.is_empty() {
+        if let Some(release_branch) = config_toml
+            .get("release_branch")
+            .and_then(|value| value.as_str())
+        {
+            config.release_branch = release_branch.to_string();
+        }
+    }
+    if config.filesystem.is_empty() {
+        if let Some(filesystem) = config_toml
+            .get("filesystem")
+            .and_then(|value| value.as_str())
+        {
+            config.filesystem = filesystem.to_string();
+        }
+    }
+    if config.username.is_empty() {
+        if let Some(username) = config_toml.get("username").and_then(|value| value.as_str()) {
+            config.username = username.to_string();
+        }
+    }
+    if config.applications.is_empty() {
+        if let Some(applications) = config_toml
+            .get("applications")
+            .and_then(|value| value.as_str())
+        {
+            config.applications = applications.to_string();
+        }
+    }
+    if config.image_path.is_none() {
+        config.image_path = config_toml
+            .get("image")
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+    }
+    if config.checksum.is_none() {
+        config.checksum = config_toml
+            .get("checksum")
+            .and_then(|value| value.as_str())
+            .map(str::to_string);
+    }
+    if !config.allow_unverified {
+        if let Some(allow_unverified) = config_toml
+            .get("allow_unverified")
+            .and_then(|value| value.as_bool())
+        {
+            config.allow_unverified = allow_unverified;
+        }
+    }
+    if config.checksum.is_some() && config.allow_unverified {
+        bail!("checksum and allow_unverified cannot be used together");
+    }
+    Ok(config)
+}
+
+async fn run_installer() -> Result<()> {
+    // Set up cleanup handler
+    let cleanup_flag = Arc::new(AtomicBool::new(false));
+    let cleanup_flag_clone = cleanup_flag.clone();
+
+    ctrlc::set_handler(move || {
+        if !cleanup_flag_clone.load(Ordering::Relaxed) {
+            cleanup_flag_clone.store(true, Ordering::Relaxed);
+            cleanup_on_failure();
+            std::process::exit(1);
+        }
+    })
+    .expect("Error setting Ctrl-C handler");
+    let matches = installer_command().get_matches();
 
     let config_file = matches.get_one::<String>("config");
-    let image_path = matches.get_one::<String>("image").cloned();
-    let interactive = config_file.is_none() && image_path.is_none();
+    let interactive = config_file.is_none() && matches.get_one::<String>("image").is_none();
 
     print_banner();
 
@@ -3394,16 +3778,7 @@ async fn run_installer() -> Result<()> {
         if is_efi() { "EFI" } else { "BIOS" }
     ));
 
-    let mut config = Config {
-        drive: String::new(),
-        repository: String::new(),
-        flavour: String::new(),
-        release_branch: String::new(),
-        filesystem: String::new(),
-        username: String::new(),
-        applications: String::new(),
-        image_path,
-    };
+    let mut config = config_from_matches(&matches);
 
     if let Some(config_path) = config_file {
         if !Path::new(config_path).exists() {
@@ -3413,45 +3788,7 @@ async fn run_installer() -> Result<()> {
         let config_content = safe_read_file(config_path, ".")?;
         let config_toml: toml::Value = toml::from_str(&config_content)?;
 
-        config.drive = config_toml
-            .get("drive")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        config.repository = config_toml
-            .get("repository")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        config.flavour = config_toml
-            .get("flavour")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        config.release_branch = config_toml
-            .get("release_branch")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        config.filesystem = config_toml
-            .get("filesystem")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        config.username = config_toml
-            .get("username")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        config.applications = config_toml
-            .get("applications")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
-        config.image_path = config_toml
-            .get("image")
-            .and_then(|v| v.as_str())
-            .map(|s| s.to_string());
+        config = merge_config(config, &config_toml)?;
     }
 
     if interactive {
@@ -3479,10 +3816,17 @@ async fn run_installer() -> Result<()> {
         }
     }
 
+    info("Preflight: staging and verifying root image before partitioning");
+    let staged_root_image = preflight_root_image(&config_parsed).await?;
+    info("Root image preflight completed");
+
     let layouts = get_layouts();
-    let layout = layouts
-        .get(&config_parsed.filesystem)
-        .ok_or_else(|| anyhow::anyhow!("No partition layout for filesystem: {}", config_parsed.filesystem))?;
+    let layout = layouts.get(&config_parsed.filesystem).ok_or_else(|| {
+        anyhow::anyhow!(
+            "No partition layout for filesystem: {}",
+            config_parsed.filesystem
+        )
+    })?;
 
     info(&format!("Partitioning drive {}", config_parsed.drive));
     partition_drive(&config_parsed.drive, layout)?;
@@ -3503,7 +3847,7 @@ async fn run_installer() -> Result<()> {
     step3_native_mount(&config_parsed.drive)?;
 
     info("Step 3: Mount root image and overlays");
-    mount_root_image(&config_parsed).await?;
+    mount_root_image(&config_parsed, &staged_root_image)?;
 
     info("Step 4: Prepare for bootloader installation");
 
@@ -3546,6 +3890,7 @@ async fn run_installer() -> Result<()> {
 
     info("Step 6: Post-installation tasks");
     post_install(&config_parsed).await?;
+    cleanup_staged_image();
 
     info("Installation completed successfully!");
 
@@ -3574,6 +3919,607 @@ async fn run_installer() -> Result<()> {
 #[cfg(test)]
 mod tests_main {
     use super::*;
+
+    #[test]
+    fn image_digest_is_checked_before_use() -> Result<()> {
+        use sha2::{Digest, Sha256};
+
+        let path = std::env::temp_dir().join(format!("regicide-image-{}", std::process::id()));
+        std::fs::write(&path, b"image data")?;
+        let expected = format!("{:x}", Sha256::digest(b"image data"));
+        verify_file_sha256(&path, &expected)?;
+        assert!(verify_file_sha256(&path, &"0".repeat(64)).is_err());
+        assert!(verify_file_sha256(&path, "invalid").is_err());
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn local_image_requires_checksum_or_explicit_override() -> Result<()> {
+        let path =
+            std::env::temp_dir().join(format!("regicide-local-policy-{}", std::process::id()));
+        std::fs::write(&path, b"image data")?;
+
+        assert!(verify_local_image(&path, None, false).is_err());
+        verify_local_image(&path, None, true)?;
+        assert!(verify_local_image(&path, Some(""), false).is_err());
+        assert!(verify_local_image(&path, Some("invalid"), true).is_err());
+
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    #[test]
+    fn local_image_verifies_a_provided_checksum_despite_override() -> Result<()> {
+        use sha2::{Digest, Sha256};
+
+        let path =
+            std::env::temp_dir().join(format!("regicide-local-digest-{}", std::process::id()));
+        std::fs::write(&path, b"image data")?;
+        let expected = format!("{:x}", Sha256::digest(b"image data"));
+
+        verify_local_image(&path, Some(&expected.to_uppercase()), false)?;
+        assert!(verify_local_image(&path, Some(&"0".repeat(64)), true).is_err());
+
+        std::fs::remove_file(path)?;
+        Ok(())
+    }
+
+    fn manifest_config() -> Config {
+        Config {
+            drive: String::new(),
+            repository: "https://repo.example/releases/".to_string(),
+            flavour: "cosmic-desktop".to_string(),
+            release_branch: "main".to_string(),
+            filesystem: "btrfs".to_string(),
+            username: String::new(),
+            applications: "minimal".to_string(),
+            image_path: None,
+            checksum: None,
+            allow_unverified: false,
+        }
+    }
+
+    #[test]
+    fn direct_manifest_url_returns_normalized_sha256() -> Result<()> {
+        let expected = "a".repeat(64);
+        let manifest: toml::Value = toml::from_str(&format!(
+            r#"
+[cosmic-desktop.versions.main]
+url = "https://cdn.example/root.img"
+sha256 = "{}"
+"#,
+            expected.to_uppercase()
+        ))?;
+
+        let (url, digest) = image_url_from_manifest(&manifest_config(), &manifest)?;
+        assert_eq!(url, "https://cdn.example/root.img");
+        assert_eq!(digest, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_manifest_filename_returns_url_and_sha256() -> Result<()> {
+        let expected = "b".repeat(64);
+        let manifest: toml::Value = toml::from_str(&format!(
+            r#"
+[cosmic-desktop.versions.main]
+filename = "root.img"
+sha256 = "{expected}"
+"#
+        ))?;
+
+        let (url, digest) = image_url_from_manifest(&manifest_config(), &manifest)?;
+        assert_eq!(url, "https://repo.example/releases/amd64/main/root.img");
+        assert_eq!(digest, expected);
+        Ok(())
+    }
+
+    #[test]
+    fn manifest_rejects_missing_or_invalid_sha256() -> Result<()> {
+        for entry in [
+            r#"url = "https://cdn.example/root.img""#,
+            r#"url = "https://cdn.example/root.img"
+sha256 = "invalid""#,
+            r#"filename = "root.img""#,
+            r#"filename = "root.img"
+sha256 = """#,
+        ] {
+            let manifest: toml::Value =
+                toml::from_str(&format!("[cosmic-desktop.versions.main]\n{entry}"))?;
+            assert!(image_url_from_manifest(&manifest_config(), &manifest).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn cli_accepts_positional_drive_and_checksum() {
+        let digest = "c".repeat(64);
+        let matches = installer_command()
+            .try_get_matches_from([
+                "installer",
+                "--image",
+                "root.img",
+                "--checksum",
+                &digest,
+                "/dev/sdz",
+            ])
+            .expect("positional drive and checksum must parse");
+
+        assert_eq!(
+            matches.get_one::<String>("drive").map(String::as_str),
+            Some("/dev/sdz")
+        );
+        assert_eq!(
+            matches.get_one::<String>("checksum").map(String::as_str),
+            Some(digest.as_str())
+        );
+    }
+
+    #[test]
+    fn cli_checksum_conflicts_with_unverified_override() {
+        assert!(installer_command()
+            .try_get_matches_from([
+                "installer",
+                "--checksum",
+                &"d".repeat(64),
+                "--allow-unverified",
+            ])
+            .is_err());
+    }
+
+    #[test]
+    fn cli_image_checksum_and_drive_survive_sparse_toml() -> Result<()> {
+        let digest = "e".repeat(64);
+        let matches = installer_command().try_get_matches_from([
+            "installer",
+            "--config",
+            "remote.toml",
+            "--image",
+            "good.img",
+            "--checksum",
+            &digest,
+            "/dev/sdz",
+        ])?;
+        let cli = config_from_matches(&matches);
+        let toml: toml::Value = toml::from_str(
+            r#"
+repository = "https://repo.example/releases/"
+flavour = "cosmic-desktop"
+release_branch = "main"
+filesystem = "btrfs"
+applications = "minimal"
+"#,
+        )?;
+
+        let merged = merge_config(cli, &toml)?;
+        assert_eq!(merged.image_path.as_deref(), Some("good.img"));
+        assert_eq!(merged.checksum.as_deref(), Some(digest.as_str()));
+        assert_eq!(merged.drive, "/dev/sdz");
+        assert_eq!(merged.repository, "https://repo.example/releases/");
+        Ok(())
+    }
+
+    #[test]
+    fn cli_values_override_toml_and_verification_conflicts_fail() -> Result<()> {
+        let cli_digest = "f".repeat(64);
+        let matches = installer_command().try_get_matches_from([
+            "installer",
+            "--image",
+            "cli.img",
+            "--checksum",
+            &cli_digest,
+            "/dev/sdz",
+        ])?;
+        let toml: toml::Value = toml::from_str(
+            r#"
+drive = "/dev/sda"
+image = "toml.img"
+checksum = "0000000000000000000000000000000000000000000000000000000000000000"
+"#,
+        )?;
+        let merged = merge_config(config_from_matches(&matches), &toml)?;
+        assert_eq!(merged.image_path.as_deref(), Some("cli.img"));
+        assert_eq!(merged.checksum.as_deref(), Some(cli_digest.as_str()));
+        assert_eq!(merged.drive, "/dev/sdz");
+
+        let conflicting: toml::Value = toml::from_str("allow_unverified = true")?;
+        assert!(merge_config(config_from_matches(&matches), &conflicting).is_err());
+
+        let override_matches = installer_command().try_get_matches_from([
+            "installer",
+            "--image",
+            "cli.img",
+            "--allow-unverified",
+        ])?;
+        let toml_checksum: toml::Value = toml::from_str(&format!("checksum = \"{cli_digest}\""))?;
+        assert!(merge_config(config_from_matches(&override_matches), &toml_checksum).is_err());
+        Ok(())
+    }
+
+    fn test_directory(label: &str) -> Result<std::path::PathBuf> {
+        let path = std::env::temp_dir().join(format!(
+            "regicide-{label}-{}-{:016x}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir(&path)?;
+        Ok(path)
+    }
+
+    fn image_digest(bytes: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    async fn serve_http_once<F, Fut>(handler: F) -> (String, tokio::task::JoinHandle<()>)
+    where
+        F: FnOnce(tokio::net::TcpStream) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        use tokio::io::AsyncReadExt;
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("loopback listener must bind");
+        let address = listener
+            .local_addr()
+            .expect("listener must have an address");
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("server must accept request");
+            let mut request = [0_u8; 1024];
+            let _ = socket.read(&mut request).await;
+            handler(socket).await;
+        });
+        (format!("http://{address}/"), server)
+    }
+
+    fn assert_only_destination(parent: &Path) -> Result<()> {
+        assert_eq!(std::fs::read_dir(parent)?.count(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn download_success_replaces_caller_selected_destination() -> Result<()> {
+        let directory = test_directory("download-success")?;
+        let destination = directory.join("root.img");
+        std::fs::write(&destination, b"old image")?;
+        let expected = image_digest(b"image data");
+        let (url, server) = serve_http_once(|mut socket| async move {
+            use tokio::io::AsyncWriteExt;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nimage data",
+                )
+                .await
+                .expect("response must be written");
+        })
+        .await;
+
+        download_root(&url, &expected, &destination).await?;
+        server.await?;
+
+        assert_eq!(std::fs::read(&destination)?, b"image data");
+        assert_only_destination(&directory)?;
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn interrupted_download_preserves_existing_destination() -> Result<()> {
+        let directory = test_directory("download-interrupted")?;
+        let destination = directory.join("root.img");
+        std::fs::write(&destination, b"known good")?;
+        let expected = image_digest(b"image data");
+        let (url, server) = serve_http_once(|mut socket| async move {
+            use tokio::io::AsyncWriteExt;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\nshort",
+                )
+                .await
+                .expect("partial response must be written");
+        })
+        .await;
+
+        assert!(download_root(&url, &expected, &destination).await.is_err());
+        server.await?;
+
+        assert_eq!(std::fs::read(&destination)?, b"known good");
+        assert_only_destination(&directory)?;
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn digest_mismatch_preserves_existing_destination() -> Result<()> {
+        let directory = test_directory("download-mismatch")?;
+        let destination = directory.join("root.img");
+        std::fs::write(&destination, b"known good")?;
+        let (url, server) = serve_http_once(|mut socket| async move {
+            use tokio::io::AsyncWriteExt;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nimage data",
+                )
+                .await
+                .expect("response must be written");
+        })
+        .await;
+
+        assert!(download_root(&url, &"0".repeat(64), &destination)
+            .await
+            .is_err());
+        server.await?;
+
+        assert_eq!(std::fs::read(&destination)?, b"known good");
+        assert_only_destination(&directory)?;
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn healthy_slow_download_has_no_total_body_deadline() -> Result<()> {
+        let directory = test_directory("download-slow")?;
+        let destination = directory.join("root.img");
+        let expected = image_digest(b"image data");
+        let (url, server) = serve_http_once(|mut socket| async move {
+            use tokio::io::AsyncWriteExt;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nimage",
+                )
+                .await
+                .expect("headers must be written");
+            socket.flush().await.expect("first chunk must flush");
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            socket
+                .write_all(b" ")
+                .await
+                .expect("second chunk must be written");
+            socket.flush().await.expect("second chunk must flush");
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+            socket
+                .write_all(b"data")
+                .await
+                .expect("last chunk must be written");
+        })
+        .await;
+
+        download_root_with_timeouts(
+            &url,
+            &expected,
+            &destination,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(50),
+        )
+        .await?;
+        server.await?;
+
+        assert_eq!(std::fs::read(&destination)?, b"image data");
+        assert_only_destination(&directory)?;
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stalled_chunk_times_out_and_preserves_destination() -> Result<()> {
+        let directory = test_directory("download-stalled")?;
+        let destination = directory.join("root.img");
+        std::fs::write(&destination, b"known good")?;
+        let expected = image_digest(b"image data");
+        let (url, server) = serve_http_once(|mut socket| async move {
+            use tokio::io::AsyncWriteExt;
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nimage",
+                )
+                .await
+                .expect("headers must be written");
+            socket.flush().await.expect("first chunk must flush");
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            let _ = socket.write_all(b"data").await;
+        })
+        .await;
+
+        assert!(download_root_with_timeouts(
+            &url,
+            &expected,
+            &destination,
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(20),
+        )
+        .await
+        .is_err());
+        server.await?;
+
+        assert_eq!(std::fs::read(&destination)?, b"known good");
+        assert_only_destination(&directory)?;
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn manifest_and_reachability_requests_use_total_timeouts() -> Result<()> {
+        async fn delayed_manifest() -> (String, tokio::task::JoinHandle<()>) {
+            serve_http_once(|mut socket| async move {
+                use tokio::io::AsyncWriteExt;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                let _ = socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            })
+            .await
+        }
+
+        let client = manifest_client_with_timeouts(
+            std::time::Duration::from_secs(1),
+            std::time::Duration::from_millis(20),
+        )?;
+        let (url, server) = delayed_manifest().await;
+        assert!(get_manifest_with_client(&client, &url).await.is_err());
+        server.await?;
+
+        let (url, server) = delayed_manifest().await;
+        assert!(!check_url_with_client(&client, &url).await);
+        server.await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn local_preflight_mounts_verified_staged_bytes_not_original() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+
+        let directory = test_directory("local-preflight")?;
+        let source = directory.join("original.img");
+        let staging_root = directory.join("staging");
+        std::fs::create_dir(&staging_root)?;
+        std::fs::write(&source, b"image data")?;
+        let mut config = manifest_config();
+        config.image_path = Some(source.to_string_lossy().into_owned());
+        config.checksum = Some(image_digest(b"image data"));
+
+        let staged = preflight_root_image_in(&config, &staging_root).await?;
+        assert_ne!(staged.path, source);
+        assert_eq!(std::fs::read(&staged.path)?, b"image data");
+        assert_eq!(
+            std::fs::metadata(&staged.directory)?.permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::metadata(&staged.path)?.permissions().mode() & 0o777,
+            0o600
+        );
+
+        std::fs::write(&source, b"tampered")?;
+        assert_eq!(std::fs::read(&staged.path)?, b"image data");
+        std::fs::write(&source, b"image data")?;
+        let second = preflight_root_image_in(&config, &staging_root).await?;
+        assert_ne!(staged.path, second.path);
+
+        std::fs::remove_dir_all(&staged.directory)?;
+        std::fs::remove_dir_all(&second.directory)?;
+        assert!(source.exists());
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bad_local_preflight_cleans_staging_and_preserves_original() -> Result<()> {
+        let directory = test_directory("bad-local-preflight")?;
+        let source = directory.join("original.img");
+        let staging_root = directory.join("staging");
+        std::fs::create_dir(&staging_root)?;
+        std::fs::write(&source, b"image data")?;
+        let mut config = manifest_config();
+        config.image_path = Some(source.to_string_lossy().into_owned());
+        config.checksum = Some("0".repeat(64));
+
+        assert!(preflight_root_image_in(&config, &staging_root)
+            .await
+            .is_err());
+        assert_eq!(std::fs::read(&source)?, b"image data");
+        assert_eq!(std::fs::read_dir(&staging_root)?.count(), 0);
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn staging_output_create_new_rejects_symlinks() -> Result<()> {
+        let directory = test_directory("staging-symlink")?;
+        let source = directory.join("original.img");
+        let destination = directory.join("root.img");
+        let victim = directory.join("victim");
+        std::fs::write(&source, b"image data")?;
+        std::fs::write(&victim, b"do not overwrite")?;
+        std::os::unix::fs::symlink(&victim, &destination)?;
+
+        assert!(stage_local_image(
+            &source,
+            &destination,
+            Some(&image_digest(b"image data")),
+            false
+        )
+        .is_err());
+        assert_eq!(std::fs::read(&victim)?, b"do not overwrite");
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn staging_cleanup_handles_success_and_preserves_primary_errors() -> Result<()> {
+        let directory = test_directory("staging-cleanup")?;
+        let original = directory.join("original.img");
+        let staged = directory.join("staging");
+        std::fs::write(&original, b"user original")?;
+        std::fs::create_dir(&staged)?;
+        std::fs::write(staged.join("root.img"), b"staged")?;
+        let active = Mutex::new(Some(staged.clone()));
+
+        cleanup_staging_directory(&active);
+        assert!(!staged.exists());
+        assert_eq!(std::fs::read(&original)?, b"user original");
+        assert!(lock_unpoisoned(&active).is_none());
+
+        let not_a_directory = directory.join("cleanup-error");
+        std::fs::write(&not_a_directory, b"file")?;
+        let active = Mutex::new(Some(not_a_directory));
+        let result: Result<()> =
+            with_failure_cleanup(Err(anyhow::anyhow!("primary error")), || {
+                cleanup_staging_directory(&active);
+            });
+        assert!(
+            format!("{:#}", result.expect_err("primary error must survive"))
+                .contains("primary error")
+        );
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn remote_preflight_returns_verified_downloaded_staging() -> Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let directory = test_directory("remote-preflight")?;
+        let staging_root = directory.join("staging");
+        std::fs::create_dir(&staging_root)?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let repository = format!("http://{address}/");
+        let manifest = format!(
+            "[cosmic-desktop.versions.main]\nurl = \"{repository}root.img\"\nsha256 = \"{}\"\n",
+            image_digest(b"image data")
+        );
+        let manifest_response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{manifest}",
+            manifest.len()
+        );
+        let server = tokio::spawn(async move {
+            for response in [
+                manifest_response.into_bytes(),
+                b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nimage data"
+                    .to_vec(),
+            ] {
+                let (mut socket, _) = listener.accept().await.expect("server must accept");
+                let mut request = [0_u8; 1024];
+                let _ = socket.read(&mut request).await;
+                socket
+                    .write_all(&response)
+                    .await
+                    .expect("response must be written");
+            }
+        });
+        let mut config = manifest_config();
+        config.repository = repository;
+
+        let staged = preflight_root_image_in(&config, &staging_root).await?;
+        server.await?;
+        assert_eq!(std::fs::read(&staged.path)?, b"image data");
+
+        std::fs::remove_dir_all(staged.directory)?;
+        std::fs::remove_dir_all(directory)?;
+        Ok(())
+    }
 
     struct FailingWriter {
         fail_flush: bool,
