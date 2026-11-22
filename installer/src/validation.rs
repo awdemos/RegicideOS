@@ -2,10 +2,9 @@ use anyhow::{bail, Result};
 use regex::Regex;
 
 pub fn validate_device_path(path: &str) -> Result<()> {
-    // Allow common block device patterns: /dev/sd*, /dev/nvme*, /dev/hd*, /dev/vd*, /dev/mmcblk*
-    let device_regex = Regex::new(
-        r"^/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+|hd[a-z]+|vd[a-z]+|mmcblk[0-9]+)(p[0-9]+)?$",
-    )?;
+    // Allow only common whole-disk block device patterns
+    let device_regex =
+        Regex::new(r"^/dev/(sd[a-z]+|nvme[0-9]+n[0-9]+|hd[a-z]+|vd[a-z]+|mmcblk[0-9]+)$")?;
     if !device_regex.is_match(path) {
         bail!("Invalid device path");
     }
@@ -36,11 +35,6 @@ pub fn validate_device_path(path: &str) -> Result<()> {
         if path.starts_with(dangerous) {
             bail!("Device access denied");
         }
-    }
-
-    // Allow whole disk devices but warn about partitions for user selection
-    if path.contains("p") && path.chars().last().unwrap_or('a').is_ascii_digit() {
-        // This is a partition, not a whole disk - still allow but could warn
     }
 
     Ok(())
@@ -149,4 +143,19 @@ pub fn sanitize_input(input: &str) -> String {
         .chars()
         .filter(|c| *c != '\0' && !c.is_control() || *c == '\t' || *c == '\n' || *c == '\r')
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_validation_accepts_only_whole_disks() {
+        assert!(validate_device_path("/dev/sda").is_ok());
+        assert!(validate_device_path("/dev/nvme0n1").is_ok());
+        assert!(validate_device_path("/dev/mmcblk0").is_ok());
+        assert!(validate_device_path("/dev/sda1").is_err());
+        assert!(validate_device_path("/dev/nvme0n1p1").is_err());
+        assert!(validate_device_path("/dev/mmcblk0p1").is_err());
+    }
 }
