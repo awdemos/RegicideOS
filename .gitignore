@@ -61,6 +61,7 @@ __pycache__/
 ._*
 
 # Agent/AI tool state
+.worktrees/
 .desloppify/
 .omo/
 .specify/
