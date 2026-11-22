@@ -116,6 +116,24 @@ fn default_discount_factor() -> f64 {
     0.99
 }
 
+pub(crate) fn atomic_write(path: &Path, content: &str) -> Result<()> {
+    use std::io::Write;
+
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("Failed to create directory {}", parent.display()))?;
+
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(content.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path)?;
+    std::fs::File::open(parent)?.sync_all()?;
+    Ok(())
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -172,16 +190,9 @@ impl Config {
 
     pub fn save<P: AsRef<Path>>(&self, path: P) -> Result<()> {
         let path = path.as_ref();
-
-        // Create parent directories if they don't exist
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create config directory: {parent:?}"))?;
-        }
-
         let content = toml::to_string_pretty(self).context("Failed to serialize config")?;
 
-        std::fs::write(path, content)
+        atomic_write(path, &content)
             .with_context(|| format!("Failed to write config file: {path:?}"))?;
 
         Ok(())
@@ -297,6 +308,53 @@ mod tests {
             config.thresholds.warning_level,
             loaded_config.thresholds.warning_level
         );
+    }
+
+    #[test]
+    fn test_atomic_write_cleans_up_temporary_file_on_failure() {
+        let tmpdir = tempfile::tempdir().unwrap();
+        let output = tmpdir.path().join("config.toml");
+        std::fs::create_dir(&output).unwrap();
+
+        assert!(atomic_write(&output, "invalidated = true\n").is_err());
+
+        let leftovers = std::fs::read_dir(tmpdir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name != "config.toml")
+            .collect::<Vec<_>>();
+        assert!(
+            leftovers.is_empty(),
+            "temporary files left behind: {leftovers:?}"
+        );
+    }
+
+    #[test]
+    fn test_atomic_write_allows_concurrent_writers() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let tmpdir = tempfile::tempdir().unwrap();
+        let output = Arc::new(tmpdir.path().join("config.toml"));
+        let writer_count = 8;
+        let barrier = Arc::new(Barrier::new(writer_count));
+        let handles = (0..writer_count)
+            .map(|writer| {
+                let output = Arc::clone(&output);
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    atomic_write(&output, &format!("writer = {writer}\n"))
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for handle in handles {
+            handle.join().unwrap().unwrap();
+        }
+
+        let saved = std::fs::read_to_string(output.as_path()).unwrap();
+        assert!((0..writer_count).any(|writer| saved == format!("writer = {writer}\n")));
     }
 
     #[test]
