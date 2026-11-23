@@ -168,6 +168,8 @@ def _validate_archive_member(
 
     if member.islnk() or member.issym():
         link_path = PurePosixPath(member.linkname)
+        if member.islnk() and ".." in link_path.parts:
+            raise tarfile.LinkOutsideDestinationError(member, member.linkname)
         base = destination / member_path.parent if member.issym() else destination
         if link_path.is_absolute():
             base = destination
