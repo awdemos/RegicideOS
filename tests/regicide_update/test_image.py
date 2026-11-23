@@ -629,6 +629,95 @@ class ImageTests(unittest.TestCase):
                 self.assertEqual(list(roots_path.glob(".regicide-image-*")), [])
                 self.assertEqual(list(roots_path.glob(".regicide-backup-*")), [])
 
+    def test_install_tarball_rejects_hardlink_raw_parent_components(self):
+        cases = (
+            ("relative", "pivot/../victim", "pivot", 1),
+            ("normalized", "./pivot//../victim", "pivot", 1),
+            ("nested", "dir/pivot/../../victim", "dir/pivot", 2),
+            ("nested-normalized", "dir/./pivot//../../victim", "dir/pivot", 2),
+            ("absolute", "/pivot/../victim", "pivot", 1),
+            ("absolute-nested", "/dir/pivot/../../victim", "dir/pivot", 2),
+        )
+        for name, link_target, pivot_name, parent_count in cases:
+            for pivot_first in (True, False):
+                with self.subTest(name=name, pivot_first=pivot_first):
+                    case_path = (
+                        Path(self.tmpdir.name) / f"raw-parent-{name}-{pivot_first}"
+                    )
+                    roots_path = case_path / "roots"
+                    roots_path.mkdir(parents=True)
+                    existing = roots_path / "existing"
+                    existing.write_bytes(b"destination original")
+                    outside = case_path / "outside/victim"
+                    pivot_target = outside.parent.joinpath(
+                        *(f"nested-{index}" for index in range(parent_count))
+                    )
+                    pivot_target.mkdir(parents=True)
+                    outside.write_bytes(b"external original")
+                    outside.chmod(0o640)
+                    os.utime(
+                        outside,
+                        ns=(1_600_000_000_000_000_000, 1_600_000_001_000_000_000),
+                    )
+                    outside_metadata = outside.stat()
+                    archive_path = (
+                        image.CACHE_DIR / f"raw-parent-{name}-{pivot_first}.tar"
+                    )
+                    with tarfile.open(archive_path, "w") as archive:
+                        pivot = tarfile.TarInfo(pivot_name)
+                        pivot.type = tarfile.SYMTYPE
+                        pivot.linkname = str(pivot_target)
+                        hardlink = tarfile.TarInfo("payload")
+                        hardlink.type = tarfile.LNKTYPE
+                        hardlink.linkname = link_target
+                        duplicate = tarfile.TarInfo("payload")
+                        payload = b"overwritten"
+                        duplicate.size = len(payload)
+                        entries = (
+                            (
+                                (pivot, None),
+                                (hardlink, None),
+                                (duplicate, io.BytesIO(payload)),
+                            )
+                            if pivot_first
+                            else (
+                                (hardlink, None),
+                                (duplicate, io.BytesIO(payload)),
+                                (pivot, None),
+                            )
+                        )
+                        for entry, data in entries:
+                            archive.addfile(entry, data)
+                    with mock.patch.object(rc, "is_btrfs", return_value=True):
+                        with self.assertRaises(SystemExit):
+                            image.install_tarball(
+                                archive_path, str(roots_path), reseed=False
+                            )
+                    installed_metadata = outside.stat()
+                    self.assertEqual(installed_metadata.st_ino, outside_metadata.st_ino)
+                    self.assertEqual(installed_metadata.st_nlink, outside_metadata.st_nlink)
+                    if hasattr(outside_metadata, "st_ctime_ns"):
+                        self.assertEqual(
+                            installed_metadata.st_ctime_ns,
+                            outside_metadata.st_ctime_ns,
+                        )
+                    self.assertEqual(
+                        stat.S_IMODE(installed_metadata.st_mode),
+                        stat.S_IMODE(outside_metadata.st_mode),
+                    )
+                    self.assertEqual(
+                        installed_metadata.st_mtime_ns,
+                        outside_metadata.st_mtime_ns,
+                    )
+                    self.assertEqual(outside.read_bytes(), b"external original")
+                    self.assertEqual(existing.read_bytes(), b"destination original")
+                    self.assertEqual(
+                        {path.name for path in roots_path.iterdir()},
+                        {"existing"},
+                    )
+                    self.assertEqual(list(roots_path.glob(".regicide-image-*")), [])
+                    self.assertEqual(list(roots_path.glob(".regicide-backup-*")), [])
+
     def test_install_tarball_rejects_old_root_hardlink_target_pivots(self):
         for pivot_parent in (False, True):
             with self.subTest(pivot_parent=pivot_parent):
