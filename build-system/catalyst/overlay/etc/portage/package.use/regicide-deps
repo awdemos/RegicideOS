@@ -1,0 +1,9 @@
+media-libs/tiff -webp
+media-libs/libwebp -tiff
+dev-python/pillow -truetype
+>=net-firewall/iptables-1.8.13 nftables
+>=net-libs/ngtcp2-1.22.0 gnutls
+>=sys-kernel/installkernel-68 dracut
+sys-fs/zfs PYTHON_TARGETS: python3_13
+app-containers/container-libs extra
+net-firewall/nftables json
