@@ -317,5 +317,8 @@ def test_native_catalyst_build_prepares_snapshot():
 
 def test_native_catalyst_build_links_required_overlays():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
-    assert 'ln -sfn "${CATALYST_DIR}/cosmic-overlay" /var/db/repos/cosmic-overlay' in source
-    assert 'ln -sfn "${REGICIDE_DIR}/overlays/regicide-rust" /var/db/repos/regicide-rust' in source
+    assert 'cp -a "${CATALYST_DIR}/cosmic-overlay" "${OVERLAY_CACHE}/"' in source
+    assert 'cp -a "${REGICIDE_DIR}/overlays/regicide-rust" "${OVERLAY_CACHE}/"' in source
+    assert 'chmod -R a+rX "${OVERLAY_CACHE}"' in source
+    assert 'ln -sfn "${OVERLAY_CACHE}/cosmic-overlay" /var/db/repos/cosmic-overlay' in source
+    assert 'ln -sfn "${OVERLAY_CACHE}/regicide-rust" /var/db/repos/regicide-rust' in source
