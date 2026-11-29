@@ -1,4 +1,6 @@
 import asyncio
+import importlib.util
+import inspect
 import io
 import sys
 import tarfile
@@ -158,3 +160,84 @@ def test_stage_defers_opencode_and_chromium_but_not_rio():
 def test_stage_optional_btrfs_assistant_remains_independent():
     regicide = _stage("stage5-regicide.sh")
     assert "if run_in_chroot emerge -q sys-fs/btrfs-assistant; then" in regicide
+
+
+def _load_dagger_pipeline():
+    spec = importlib.util.spec_from_file_location(
+        "dagger_pipeline_speed", ROOT / "build-system" / "dagger_pipeline.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeDaggerContainer:
+    def __init__(self):
+        self.commands = []
+
+    def from_(self, _image):
+        return self
+
+    def with_file(self, *_args, **_kwargs):
+        return self
+
+    def with_exec(self, command, **_kwargs):
+        self.commands.append(command)
+        return self
+
+
+class FakeDaggerClient:
+    def __init__(self, container):
+        self._container = container
+
+    def container(self):
+        return self._container
+
+
+def test_dagger_squashfs_uses_direct_rootfs():
+    pipeline = _load_dagger_pipeline()
+    container = FakeDaggerContainer()
+    profile = performance.PerformanceProfile(15, 4)
+
+    result = asyncio.run(
+        pipeline.build_iso(
+            None,
+            None,
+            profile=profile,
+            rootfs_container=container,
+        )
+    )
+
+    assert result is container
+    assert any(command[:1] == ["mksquashfs"] for command in container.commands)
+    assert all("tar" not in command[:1] for command in container.commands)
+
+
+def test_dagger_squashfs_retains_tarball_fallback():
+    pipeline = _load_dagger_pipeline()
+    container = FakeDaggerContainer()
+    profile = performance.PerformanceProfile(15, 4)
+
+    asyncio.run(
+        pipeline.build_iso(FakeDaggerClient(container), object(), profile=profile)
+    )
+
+    assert any(command[:1] == ["tar"] for command in container.commands)
+    assert any(command[:1] == ["mksquashfs"] for command in container.commands)
+
+
+def test_dagger_live_iso_accepts_direct_rootfs():
+    pipeline = _load_dagger_pipeline()
+    assert "rootfs_container" in inspect.signature(pipeline.build_live_iso).parameters
+    assert "run_in_chroot dracut" in inspect.getsource(pipeline.build_live_iso)
+
+
+def test_dagger_source_is_allowlisted_and_cache_is_wired():
+    pipeline = _load_dagger_pipeline()
+    source = inspect.getsource(pipeline.build_cosmic)
+    assert "include=[" in source
+    assert "import_binpkg_cache" in source
+    main_source = inspect.getsource(pipeline.main)
+    assert "export_binpkg_cache" in main_source
+    assert "BuildMetrics" in main_source

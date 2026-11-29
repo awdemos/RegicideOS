@@ -43,14 +43,18 @@ def tar_compression_environment(profile: PerformanceProfile) -> dict[str, str]:
     return {"XZ_OPT": f"-T{profile.build_jobs} -1"}
 
 
-def squashfs_arguments(profile: PerformanceProfile) -> list[str]:
+def squashfs_arguments(
+    profile: PerformanceProfile,
+    compression_level: int | None = None,
+    processors: int | None = None,
+) -> list[str]:
     return [
         "-comp",
         "zstd",
         "-Xcompression-level",
-        "1",
+        str(compression_level if compression_level is not None else 1),
         "-processors",
-        str(profile.build_jobs),
+        str(processors if processors is not None else profile.build_jobs),
     ]
 
 

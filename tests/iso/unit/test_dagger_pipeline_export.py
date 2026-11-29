@@ -16,6 +16,7 @@ import pytest
 dagger = pytest.importorskip("dagger")
 
 ROOT = Path(__file__).parent.parent.parent.parent
+sys.path.insert(0, str(ROOT / "build-system"))
 
 
 def _load_pipeline_module():
