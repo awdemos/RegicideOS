@@ -322,3 +322,14 @@ def test_native_catalyst_build_links_required_overlays():
     assert 'chmod -R a+rX "${OVERLAY_CACHE}"' in source
     assert 'ln -sfn "${OVERLAY_CACHE}/cosmic-overlay" /var/db/repos/cosmic-overlay' in source
     assert 'ln -sfn "${OVERLAY_CACHE}/regicide-rust" /var/db/repos/regicide-rust' in source
+
+
+def test_native_catalyst_overlay_keywords_and_live_masks():
+    overlay = ROOT / "build-system" / "catalyst" / "overlay" / "etc" / "portage"
+    keywords = (overlay / "package.accept_keywords" / "regicide").read_text()
+    masks = (overlay / "package.mask" / "cosmic-overlay-live").read_text()
+    assert "*/* ~amd64" in keywords
+    assert "regicide-tools/* **" in keywords
+    assert "=cosmic-base/*-9999" in masks
+    assert "=cosmic-extra/*-9999" in masks
+    assert "=cosmic-utils/*-9999" not in masks
