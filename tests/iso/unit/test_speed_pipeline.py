@@ -264,3 +264,9 @@ def test_verify_pipeline_uses_shared_wrapper():
     assert source.count("stage7-check.sh") == 1
     assert '["./build-system/catalyst/stages/stage7-sbom.sh"]' not in source
     assert '["./build-system/catalyst/stages/stage7-verify.sh"]' not in source
+
+
+def test_dagger_fresh_build_uses_engine_squashfs_even_as_root():
+    pipeline = _load_dagger_pipeline()
+    source = inspect.getsource(pipeline.main)
+    assert "if build_container is not None or os.geteuid() != 0:" in source

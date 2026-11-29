@@ -1113,11 +1113,8 @@ async def main() -> None:
             else:
                 print("SquashFS input path matches output path; reusing in place.")
         else:
-            if os.geteuid() != 0:
-                # Not root: build the SquashFS inside the Dagger engine (which
-                # is privileged) instead of requiring passwordless host sudo.
-                # This matches the RegicideOSArch pipeline flow.
-                print("Creating SquashFS image in Dagger (not running as root)...")
+            if build_container is not None or os.geteuid() != 0:
+                print("Creating SquashFS image directly from the Dagger rootfs...")
                 with metrics.stage("squashfs"):
                     squashfs_container = await build_iso(
                         client,
