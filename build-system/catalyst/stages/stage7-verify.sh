@@ -20,7 +20,15 @@ TARBALL="${REGICIDE_TARBALL:-${OUTPUT_DIR}/stage4-${REGICIDE_ARCH}-systemd${TARB
 SQUASHFS="${OUTPUT_DIR}/regicide-cosmic.img"
 VERIFY_SCRATCH_DIR="${REGICIDE_VERIFY_DIR:-/var/tmp}"
 mkdir -p "${VERIFY_SCRATCH_DIR}"
-ROOTS_DIR="$(mktemp -d -p "${VERIFY_SCRATCH_DIR}" -t regicide-verify-XXXXXX)"
+if [[ -z "${REGICIDE_VERIFY_ROOTFS:-}" ]]; then
+    ROOTS_DIR="$(mktemp -d -p "${VERIFY_SCRATCH_DIR}" -t regicide-verify-XXXXXX)"
+else
+    ROOTS_DIR="${REGICIDE_VERIFY_ROOTFS}"
+    if [[ ! -d "${ROOTS_DIR}" ]]; then
+        echo "ERROR: shared verification rootfs missing: ${ROOTS_DIR}" >&2
+        exit 1
+    fi
+fi
 
 # Ownership checks are impossible on an extracted tree when running as a
 # non-root user (tar cannot chown to the recorded owners).  We therefore
@@ -52,13 +60,19 @@ if [[ ${UNPRIVILEGED} -eq 1 ]]; then
     fi
 fi
 
-trap 'chmod -R +w "${ROOTS_DIR}" 2>/dev/null || true; rm -rf "${ROOTS_DIR}" "${OWNER_DUMP:-}"' EXIT
+if [[ -z "${REGICIDE_VERIFY_ROOTFS:-}" ]]; then
+    trap 'chmod -R +w "${ROOTS_DIR}" 2>/dev/null || true; rm -rf "${ROOTS_DIR}" "${OWNER_DUMP:-}"' EXIT
+else
+    trap 'rm -f "${OWNER_DUMP:-}"' EXIT
+fi
 
 log_status "start" "verifying stage4 tarball and SquashFS"
 echo "Stage 7: verifying built artifacts..."
 
-echo "Extracting tarball for verification..."
-tar -C "${ROOTS_DIR}" -xpJf "${TARBALL}" --overwrite --exclude='./var/cache/distfiles/*' --exclude='./var/cache/binpkgs/*' --exclude='./var/tmp/*' --exclude='./tmp/*' .
+if [[ -z "${REGICIDE_VERIFY_ROOTFS:-}" ]]; then
+    echo "Extracting tarball for verification..."
+    tar -C "${ROOTS_DIR}" -xpJf "${TARBALL}" --overwrite --exclude='./var/cache/distfiles/*' --exclude='./var/cache/binpkgs/*' --exclude='./var/tmp/*' --exclude='./tmp/*' .
+fi
 
 ERRORS=0
 
