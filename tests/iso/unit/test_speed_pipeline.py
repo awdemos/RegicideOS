@@ -340,7 +340,8 @@ def test_native_catalyst_overlay_keywords_and_live_masks():
 def test_native_catalyst_seed_allows_portage_access():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
     assert 'chmod 0755 "${SEED_FIX_DIR}/etc" "${SEED_FIX_DIR}/etc/portage"' in source
-    assert 'SEED_FIX_MARKER="${SEED_TARBALL}.permissions-fixed"' in source
+    assert 'SEED_FIX_MARKER="${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed"' in source
+    assert 'rm -f "${SEED_TARBALL}.permissions-fixed"' in source
 
 
 def test_native_catalyst_merges_portage_config_into_confdir():

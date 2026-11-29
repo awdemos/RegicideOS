@@ -59,7 +59,8 @@ if [[ ! -f "${SEED_TARBALL}" ]]; then
     mv "${SEED_TARBALL}.tmp" "${SEED_TARBALL}"
 fi
 
-SEED_FIX_MARKER="${SEED_TARBALL}.permissions-fixed"
+SEED_FIX_MARKER="${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed"
+rm -f "${SEED_TARBALL}.permissions-fixed"
 if [[ ! -f "${SEED_FIX_MARKER}" ]]; then
     SEED_FIX_DIR="${CATALYST_TMP}/seed-permissions"
     rm -rf "${SEED_FIX_DIR}"
