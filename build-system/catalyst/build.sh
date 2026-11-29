@@ -68,6 +68,12 @@ sed -e "s|\[CATALYST_DIR\]|${CATALYST_DIR}/|g" \
     -e "s|\[SNAPSHOT_HASH\]|${SNAPSHOT_HASH}|g" \
     "${SPEC}" > "${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 
+SNAPSHOT="${CATALYST_TMP}/snapshots/gentoo-${SNAPSHOT_HASH}.sqfs"
+if [[ ! -f "${SNAPSHOT}" ]]; then
+    echo "Creating Catalyst Portage snapshot ${SNAPSHOT_HASH}..."
+    catalyst -s "${SNAPSHOT_HASH}"
+fi
+
 echo "Building RegicideOS COSMIC stage4..."
 echo "  Spec: ${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 echo "  Output: ${CATALYST_TMP}/builds/default/"
