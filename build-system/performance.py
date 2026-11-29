@@ -1,10 +1,11 @@
 import json
 import os
+import tarfile
 import tempfile
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 def _positive_int_env(name: str, default: int) -> int:
@@ -56,6 +57,39 @@ def squashfs_arguments(profile: PerformanceProfile) -> list[str]:
 def portable_cache_paths(output_dir: Path, arch: str) -> tuple[Path, Path]:
     stem = f"regicide-binpkgs-{arch}"
     return output_dir / f"{stem}.tar", output_dir / f"{stem}.manifest"
+
+
+def _unsafe_archive_path(path: str) -> bool:
+    member_path = PurePosixPath(path)
+    return member_path.is_absolute() or ".." in member_path.parts
+
+
+def validate_binpkg_archive(path: Path) -> None:
+    with tarfile.open(path, mode="r:") as archive:
+        for member in archive:
+            if _unsafe_archive_path(member.name):
+                raise ValueError(f"unsafe archive member: {member.name}")
+            if member.issym() or member.islnk():
+                if _unsafe_archive_path(member.linkname):
+                    raise ValueError(f"unsafe archive link: {member.name} -> {member.linkname}")
+
+
+def cache_manifest_changed(current: Path, previous: Path) -> bool:
+    if not previous.exists():
+        return True
+    return current.read_bytes() != previous.read_bytes()
+
+
+def install_cache_archive(
+    new_archive: Path,
+    new_manifest: Path,
+    archive: Path,
+    manifest: Path,
+) -> None:
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    new_archive.replace(archive)
+    new_manifest.replace(manifest)
 
 
 class BuildMetrics:
