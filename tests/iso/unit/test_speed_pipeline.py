@@ -313,3 +313,9 @@ def test_native_catalyst_build_prepares_snapshot():
     assert 'unsquashfs -cat "${SNAPSHOT}" profiles/repo_name' in source
     assert 'tar -C /var/db/repos/gentoo -cf - . | tar2sqfs "${SNAPSHOT}"' in source
     assert 'catalyst -s "${SNAPSHOT_HASH}"' not in source
+
+
+def test_native_catalyst_build_links_required_overlays():
+    source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    assert 'ln -sfn "${CATALYST_DIR}/cosmic-overlay" /var/db/repos/cosmic-overlay' in source
+    assert 'ln -sfn "${REGICIDE_DIR}/overlays/regicide-rust" /var/db/repos/regicide-rust' in source
