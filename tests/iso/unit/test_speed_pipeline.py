@@ -310,5 +310,6 @@ def test_native_catalyst_build_prepares_stage3_seed():
 def test_native_catalyst_build_prepares_snapshot():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
     assert 'SNAPSHOT="${CATALYST_TMP}/snapshots/gentoo-${SNAPSHOT_HASH}.sqfs"' in source
-    assert 'if [[ ! -f "${SNAPSHOT}" ]]; then' in source
-    assert 'catalyst -s "${SNAPSHOT_HASH}"' in source
+    assert 'unsquashfs -cat "${SNAPSHOT}" profiles/repo_name' in source
+    assert 'tar -C /var/db/repos/gentoo -cf - . | tar2sqfs "${SNAPSHOT}"' in source
+    assert 'catalyst -s "${SNAPSHOT_HASH}"' not in source
