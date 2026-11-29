@@ -351,4 +351,5 @@ def test_native_catalyst_merges_portage_config_into_confdir():
 
 def test_native_catalyst_disables_container_privilege_dropping():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
-    assert 'export FEATURES="${FEATURES:-} -userfetch -userpriv -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"' in source
+    assert 'chmod -R a+rX "${CATALYST_TMP}/config/stages"' in source
+    assert 'export FEATURES="${FEATURES:-} -userfetch' not in source
