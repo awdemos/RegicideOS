@@ -58,6 +58,9 @@ fi
 
 ln -sf "${CATALYST_DIR}/overlay" "${CATALYST_TMP}/config/stages/overlay" 2>/dev/null || true
 ln -sf "${CATALYST_DIR}/cosmic-overlay" "${CATALYST_TMP}/config/stages/cosmic-overlay" 2>/dev/null || true
+mkdir -p /var/db/repos
+ln -sfn "${CATALYST_DIR}/cosmic-overlay" /var/db/repos/cosmic-overlay
+ln -sfn "${REGICIDE_DIR}/overlays/regicide-rust" /var/db/repos/regicide-rust
 
 if [[ -f /tmp/snapshot_hash ]]; then
     SNAPSHOT_HASH=$(cat /tmp/snapshot_hash)
