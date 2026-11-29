@@ -58,9 +58,14 @@ fi
 
 ln -sf "${CATALYST_DIR}/overlay" "${CATALYST_TMP}/config/stages/overlay" 2>/dev/null || true
 ln -sf "${CATALYST_DIR}/cosmic-overlay" "${CATALYST_TMP}/config/stages/cosmic-overlay" 2>/dev/null || true
-mkdir -p /var/db/repos
-ln -sfn "${CATALYST_DIR}/cosmic-overlay" /var/db/repos/cosmic-overlay
-ln -sfn "${REGICIDE_DIR}/overlays/regicide-rust" /var/db/repos/regicide-rust
+OVERLAY_CACHE="${CATALYST_TMP}/overlay-cache"
+rm -rf "${OVERLAY_CACHE}"
+mkdir -p "${OVERLAY_CACHE}" /var/db/repos
+cp -a "${CATALYST_DIR}/cosmic-overlay" "${OVERLAY_CACHE}/"
+cp -a "${REGICIDE_DIR}/overlays/regicide-rust" "${OVERLAY_CACHE}/"
+chmod -R a+rX "${OVERLAY_CACHE}"
+ln -sfn "${OVERLAY_CACHE}/cosmic-overlay" /var/db/repos/cosmic-overlay
+ln -sfn "${OVERLAY_CACHE}/regicide-rust" /var/db/repos/regicide-rust
 
 if [[ -f /tmp/snapshot_hash ]]; then
     SNAPSHOT_HASH=$(cat /tmp/snapshot_hash)
