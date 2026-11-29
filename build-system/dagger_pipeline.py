@@ -47,6 +47,9 @@ from pathlib import Path
 
 import dagger
 
+import binpkg_cache
+import performance
+
 
 def _dagger_cloud_org() -> str:
     """Return the Dagger Cloud organization name configured for this pipeline."""
@@ -112,12 +115,15 @@ async def build_cosmic(
     client: dagger.Client,
     arch: str = "amd64",
     variant: str = "systemd",
+    profile: performance.PerformanceProfile | None = None,
+    cache_archive: Path | None = None,
 ) -> dagger.Container:
     """Build RegicideOS COSMIC variant in a Gentoo container using cacheable stages.
 
     arch may be "amd64" (native x86_64) or "arm64" (aarch64, executed under
     qemu-user binfmt on an x86_64 host).
     """
+    profile = profile or performance.PerformanceProfile.from_environment()
     image_tag = {
         "amd64": "gentoo/stage3:amd64-systemd",
         "arm64": "gentoo/stage3:arm64-desktop-systemd",
@@ -127,14 +133,15 @@ async def build_cosmic(
 
     src = client.host().directory(
         ".",
-        exclude=[
-            ".git/",
-            "build-system/catalyst/tmp/",
-            "build-system/catalyst/output/",
-            "target/",
-            "*.img",
-            "*.tar.xz",
-            "*.qcow2",
+        include=[
+            "build-system/catalyst/stages/**",
+            "build-system/catalyst/seed-overlays.sh",
+            "build-system/catalyst/overlay/**",
+            "build-system/catalyst/cosmic-overlay/**",
+            "overlays/regicide-rust/**",
+            "src/**",
+            "data/**",
+            "pyproject.toml",
         ],
     )
 
@@ -150,6 +157,9 @@ async def build_cosmic(
         client.container()
         .from_(image_tag)
         .with_env_variable("REGICIDE_ARCH", arch)
+        .with_env_variable("REGICIDE_BUILD_JOBS", str(profile.build_jobs))
+        .with_env_variable("REGICIDE_HOST_PORTAGE_TREE", "/var/db/repos/gentoo")
+        .with_env_variable("REGICIDE_PORTAGE_SYNCED", "1")
         .with_env_variable("GENTOO_MIRRORS", os.environ.get("GENTOO_MIRRORS", "https://distfiles.gentoo.org"))
         # REGICIDE_USE_BINPKGS=0 forces full source builds, bypassing the
         # local binpkg cache consumed via --usepkg.
@@ -165,7 +175,7 @@ async def build_cosmic(
     # Prepare the build tooling.
     with_portage = base.with_exec(["emerge-webrsync"])
     with_tools = with_portage.with_exec(
-        ["emerge", "-qv", "sys-apps/bubblewrap", "dev-vcs/git", "app-arch/tar", "net-misc/curl"]
+        ["emerge", "-qv", "sys-apps/bubblewrap", "dev-vcs/git", "app-arch/tar", "net-misc/curl", "sys-fs/squashfs-tools"]
     )
 
     # Mount only the files each stage needs, and mount them just before the
@@ -183,6 +193,9 @@ async def build_cosmic(
         .with_env_variable("REGICIDE_BUILD_DIR", "/var/tmp/regicide-build")
         .with_env_variable("REGICIDE_OUTPUT_DIR", "/var/tmp/regicide-build/output")
         .with_workdir("/src/build-system/catalyst")
+    )
+    with_build_dir = await binpkg_cache.import_binpkg_cache(
+        client, with_build_dir, cache_archive, binpkgs_cache
     )
 
     # Seed the rootfs distfiles AND binpkgs from the cache volumes with
@@ -334,19 +347,31 @@ async def build_cosmic(
 async def build_iso(
     client: dagger.Client,
     tarball: dagger.File,
-    compression_level: int = 15,
-    processors: int = 4,
+    compression_level: int | None = None,
+    processors: int | None = None,
+    profile: performance.PerformanceProfile | None = None,
+    rootfs_container: dagger.Container | None = None,
 ) -> dagger.Container:
-    """Create a SquashFS image from a stage4 tarball for live ISO use.
+    """Create a SquashFS from the current rootfs or a supplied stage4 tarball."""
+    profile = profile or performance.PerformanceProfile.from_environment()
+    squashfs_args = performance.squashfs_arguments(
+        profile, compression_level, processors
+    )
+    if rootfs_container is not None:
+        return rootfs_container.with_exec([
+            "mksquashfs",
+            "/var/tmp/regicide-build/rootfs",
+            "/tmp/regicide-cosmic.img",
+            *squashfs_args,
+            "-noappend",
+            "-e",
+            "var/tmp/*",
+            "tmp/*",
+            "var/cache/distfiles/*",
+            "var/cache/binpkgs/*",
+        ])
 
-    Returns the builder container with the image at /tmp/regicide-cosmic.img so
-    callers can reference it in-engine or chunk-export it to the host.  The
-    mksquashfs output path and the exported path must be identical: /var/tmp is
-    a real directory in the alpine image, not a symlink to /tmp, so the
-    previous /var/tmp write paired with a /tmp lookup could never be found.
-    """
-
-    builder = (
+    return (
         client.container()
         .from_("alpine:latest")
         .with_exec(["apk", "add", "squashfs-tools", "tar", "xz"])
@@ -356,13 +381,13 @@ async def build_iso(
             "tar", "-C", "/var/tmp/rootfs", "-xpJf", "/var/tmp/stage4.tar.xz",
         ])
         .with_exec([
-            "mksquashfs", "/var/tmp/rootfs", "/tmp/regicide-cosmic.img",
-            "-comp", "zstd", "-Xcompression-level", str(compression_level),
-            "-processors", str(processors),
+            "mksquashfs",
+            "/var/tmp/rootfs",
+            "/tmp/regicide-cosmic.img",
+            *squashfs_args,
+            "-noappend",
         ])
     )
-
-    return builder
 
 
 async def build_live_iso(
@@ -370,6 +395,7 @@ async def build_live_iso(
     tarball: dagger.File,
     squashfs: dagger.File,
     arch: str,
+    rootfs_container: dagger.Container | None = None,
 ) -> dagger.File:
     """Create a bootable live ISO (GRUB + dracut dmsquash-live).
 
@@ -385,29 +411,44 @@ async def build_live_iso(
 
     # 1. Generate the live initramfs inside the extracted stage4 rootfs so it
     # matches the exact kernel and userland being shipped.
-    initrd_builder = (
-        client.container()
-        .from_(base_image)
-        .with_file("/var/tmp/stage4.tar.xz", tarball)
-        .with_exec(["sh", "-c", "tar -C / -xpJf /var/tmp/stage4.tar.xz --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./opt --exclude=./etc/hosts --exclude=./etc/resolv.conf && rm /var/tmp/stage4.tar.xz"])
-        # Pick the newest /lib/modules entry and require a kernel image that
-        # matches it: pairing /boot/vmlinuz (newest symlink) with an initramfs
-        # built for a different kver produced unbootable ISOs whenever the
-        # stage4 shipped more than one kernel.
-        .with_exec([
-            "sh", "-c",
-            "set -e; mkdir -p /work; "
-            "kver=$(ls /lib/modules | sort -V | tail -1); "
-            "if [ -f /boot/vmlinuz-${kver} ]; then "
-            "  cp /boot/vmlinuz-${kver} /work/vmlinuz; "
-            "elif [ \"$(ls /lib/modules | wc -l)\" -eq 1 ] && [ -e /boot/vmlinuz ]; then "
-            "  cp /boot/vmlinuz /work/vmlinuz; "
+    if rootfs_container is not None:
+        initrd_builder = rootfs_container.with_exec([
+            "bash",
+            "-c",
+            "set -euo pipefail; "
+            "source /src/build-system/catalyst/stages/common.sh; "
+            "mkdir -p /work \"${ROOTFS}/work\"; "
+            "kver=$(ls \"${ROOTFS}/lib/modules\" | sort -V | tail -1); "
+            "if [ -f \"${ROOTFS}/boot/vmlinuz-${kver}\" ]; then "
+            "  cp \"${ROOTFS}/boot/vmlinuz-${kver}\" /work/vmlinuz; "
+            "elif [ \"$(ls \"${ROOTFS}/lib/modules\" | wc -l)\" -eq 1 ] && [ -e \"${ROOTFS}/boot/vmlinuz\" ]; then "
+            "  cp \"${ROOTFS}/boot/vmlinuz\" /work/vmlinuz; "
             "else "
             "  echo \"ERROR: no kernel image matching /lib/modules/${kver}\" >&2; exit 1; "
             "fi; "
-            "dracut --force --no-hostonly --add 'dmsquash-live' /work/initramfs.img ${kver}",
+            "run_in_chroot dracut --force --no-hostonly --add dmsquash-live /work/initramfs.img ${kver}; "
+            "cp \"${ROOTFS}/work/initramfs.img\" /work/initramfs.img",
         ], insecure_root_capabilities=True)
-    )
+    else:
+        initrd_builder = (
+            client.container()
+            .from_(base_image)
+            .with_file("/var/tmp/stage4.tar.xz", tarball)
+            .with_exec(["sh", "-c", "tar -C / -xpJf /var/tmp/stage4.tar.xz --exclude=./proc --exclude=./sys --exclude=./dev --exclude=./opt --exclude=./etc/hosts --exclude=./etc/resolv.conf && rm /var/tmp/stage4.tar.xz"])
+            .with_exec([
+                "sh", "-c",
+                "set -e; mkdir -p /work; "
+                "kver=$(ls /lib/modules | sort -V | tail -1); "
+                "if [ -f /boot/vmlinuz-${kver} ]; then "
+                "  cp /boot/vmlinuz-${kver} /work/vmlinuz; "
+                "elif [ \"$(ls /lib/modules | wc -l)\" -eq 1 ] && [ -e /boot/vmlinuz ]; then "
+                "  cp /boot/vmlinuz /work/vmlinuz; "
+                "else "
+                "  echo \"ERROR: no kernel image matching /lib/modules/${kver}\" >&2; exit 1; "
+                "fi; "
+                "dracut --force --no-hostonly --add 'dmsquash-live' /work/initramfs.img ${kver}",
+            ], insecure_root_capabilities=True)
+        )
 
     # 2. Assemble the ISO tree and run grub-mkrescue. amd64 uses a quick
     # alpine assembler; arm64 needs Gentoo's grub (alpine only ships x86_64
@@ -955,16 +996,17 @@ async def main() -> None:
     parser.add_argument(
         "--squashfs-compression-level",
         type=int,
-        default=15,
-        help="zstd compression level for the SquashFS image (default: 15)",
+        default=None,
+        help="Override the speed-first zstd compression level (default: 1)",
     )
     parser.add_argument(
         "--squashfs-processors",
         type=int,
-        default=4,
-        help="Number of processors mksquashfs may use (default: 4)",
+        default=None,
+        help="Override mksquashfs workers (default: host CPUs minus one)",
     )
     args = parser.parse_args()
+    profile = performance.PerformanceProfile.from_environment()
 
     if args.plain:
         os.environ["DAGGER_PROGRESS"] = "plain"
@@ -1000,11 +1042,26 @@ async def main() -> None:
     # compute the same name here so COSMIC and headless builds both line up.
     tarball_variant = "" if os.environ.get("REGICIDE_SKIP_COSMIC", "0") == "1" else "-cosmic"
     tarball_name = f"stage4-{args.arch}-systemd{tarball_variant}.tar.xz"
+    out_dir = Path("build-system/catalyst/output")
+    metrics = performance.BuildMetrics(
+        profile, out_dir / "regicide-build-metrics.json"
+    )
+    cache_archive, cache_manifest = performance.portable_cache_paths(
+        out_dir, args.arch
+    )
+    cache_import = cache_archive if cache_archive.is_file() else None
+    build_container: dagger.Container | None = None
 
     async with dagger.Connection(config) as client:
         if tarball_path is None:
             print(f"Building RegicideOS COSMIC stage4 ({args.arch})...")
-            build_container = await build_cosmic(client, arch=args.arch)
+            with metrics.stage("rootfs"):
+                build_container = await build_cosmic(
+                    client,
+                    arch=args.arch,
+                    profile=profile,
+                    cache_archive=cache_import,
+                )
             tarball = build_container.file(
                 f"/src/build-system/catalyst/output/{tarball_name}"
             )
@@ -1013,17 +1070,31 @@ async def main() -> None:
             tarball = client.host().file(str(tarball_path))
 
 
-
-        out_dir = Path("build-system/catalyst/output")
-
         if tarball_path is None:
             print("Exporting stage4 tarball (chunked)...")
-            tarball_path = await export_tarball_in_chunks(
-                build_container,
-                f"/src/build-system/catalyst/output/{tarball_name}",
-                out_dir / tarball_name,
-            )
+            with metrics.stage("rootfs-export"):
+                tarball_path = await export_tarball_in_chunks(
+                    build_container,
+                    f"/src/build-system/catalyst/output/{tarball_name}",
+                    out_dir / tarball_name,
+                    export_jobs=profile.export_jobs,
+                )
             print(f"Output: build-system/catalyst/output/{tarball_name}")
+
+        if build_container is not None:
+            with metrics.stage("binpkg-cache"):
+                await binpkg_cache.export_binpkg_cache(
+                    build_container,
+                    client.cache_volume(
+                        "regicide-binpkgs-v5"
+                        if args.arch == "amd64"
+                        else "regicide-arm64-binpkgs-v5"
+                    ),
+                    cache_archive,
+                    cache_manifest,
+                    export_tarball_in_chunks,
+                    profile.export_jobs,
+                )
 
         print("Loading SBOM for signing...")
         sbom_env = os.environ.copy()
@@ -1034,11 +1105,12 @@ async def main() -> None:
         # Describe the exact tarball this run uses (--from-tarball may point
         # elsewhere), not a same-named stale file left in OUTPUT_DIR.
         sbom_env["REGICIDE_TARBALL"] = str(tarball_path)
-        subprocess.run(
-            ["./build-system/catalyst/stages/stage7-sbom.sh"],
-            check=True,
-            env=sbom_env,
-        )
+        with metrics.stage("sbom"):
+            subprocess.run(
+                ["./build-system/catalyst/stages/stage7-sbom.sh"],
+                check=True,
+                env=sbom_env,
+            )
         sbom_path = out_dir / "sbom.spdx.json"
 
         # Resolve so the --from-squashfs comparison below compares like with
@@ -1061,19 +1133,23 @@ async def main() -> None:
                 # is privileged) instead of requiring passwordless host sudo.
                 # This matches the RegicideOSArch pipeline flow.
                 print("Creating SquashFS image in Dagger (not running as root)...")
-                squashfs_container = await build_iso(
-                    client,
-                    tarball,
-                    compression_level=args.squashfs_compression_level,
-                    processors=args.squashfs_processors,
-                )
-                # Chunked export: a single multi-GB File.export() triggers
-                # '502 Bad Gateway' under Podman/BuildKit (same as the tarball).
-                await export_tarball_in_chunks(
-                    squashfs_container,
-                    "/tmp/regicide-cosmic.img",
-                    squashfs_path,
-                )
+                with metrics.stage("squashfs"):
+                    squashfs_container = await build_iso(
+                        client,
+                        tarball,
+                        compression_level=args.squashfs_compression_level,
+                        processors=args.squashfs_processors,
+                        profile=profile,
+                        rootfs_container=build_container,
+                    )
+                    # Chunked export: a single multi-GB File.export() triggers
+                    # '502 Bad Gateway' under Podman/BuildKit (same as the tarball).
+                    await export_tarball_in_chunks(
+                        squashfs_container,
+                        "/tmp/regicide-cosmic.img",
+                        squashfs_path,
+                        export_jobs=profile.export_jobs,
+                    )
                 squashfs_file = squashfs_container.file("/tmp/regicide-cosmic.img")
             else:
                 print("Creating SquashFS image locally...")
@@ -1088,7 +1164,13 @@ async def main() -> None:
                 # exhaust the tmpfs-backed /tmp filesystem. Quote all paths to
                 # avoid shell injection from artifact names.
                 squash_root = "/var/tmp/regicide-squashfs-root"
-                subprocess.run(
+                local_squashfs_args = performance.squashfs_arguments(
+                    profile,
+                    args.squashfs_compression_level,
+                    args.squashfs_processors,
+                )
+                with metrics.stage("squashfs"):
+                    subprocess.run(
                     [
                         "sh", "-c",
                         "set -euo pipefail; "
@@ -1098,8 +1180,7 @@ async def main() -> None:
                         f"df -h {shlex.quote(squash_root)}; "
                         f"tar -C {shlex.quote(squash_root)} -xpJf {shlex.quote(str(tarball_path))}; "
                         f"mksquashfs {shlex.quote(squash_root)} {shlex.quote(str(squashfs_path))} "
-                        f"-comp zstd -Xcompression-level {shlex.quote(str(args.squashfs_compression_level))} "
-                        f"-processors {shlex.quote(str(args.squashfs_processors))} -noappend; "
+                        f"{shlex.join(local_squashfs_args)} -noappend; "
                         f"chown {shlex.quote(f'{os.getuid()}:{os.getgid()}')} {shlex.quote(str(squashfs_path))}; "
                         f"unsquashfs -s {shlex.quote(str(squashfs_path))} >/dev/null; "
                         f"rm -rf {shlex.quote(squash_root)} || true",
@@ -1111,8 +1192,15 @@ async def main() -> None:
         if args.iso:
             print(f"Building bootable live ISO (--iso, {args.arch})...")
             squashfs_for_iso = squashfs_file if squashfs_file is not None else client.host().file(str(squashfs_path))
-            iso_file = await build_live_iso(client, tarball, squashfs_for_iso, arch=args.arch)
-            await iso_file.export(str(out_dir / f"regicide-cosmic-{args.arch}.iso"))
+            with metrics.stage("iso"):
+                iso_file = await build_live_iso(
+                    client,
+                    tarball,
+                    squashfs_for_iso,
+                    arch=args.arch,
+                    rootfs_container=build_container,
+                )
+                await iso_file.export(str(out_dir / f"regicide-cosmic-{args.arch}.iso"))
             print(f"Output: build-system/catalyst/output/regicide-cosmic-{args.arch}.iso")
 
         print("Running stage7 verification on host artifacts...")
@@ -1122,14 +1210,16 @@ async def main() -> None:
         verify_env.pop("COSIGN_PASSWORD", None)
         verify_env["REGICIDE_ARCH"] = args.arch
         verify_env["REGICIDE_TARBALL"] = str(tarball_path)
-        subprocess.run(
-            ["./build-system/catalyst/stages/stage7-verify.sh"],
-            check=True,
-            env=verify_env,
-        )
+        with metrics.stage("verification"):
+            subprocess.run(
+                ["./build-system/catalyst/stages/stage7-verify.sh"],
+                check=True,
+                env=verify_env,
+            )
 
         if args.encrypt:
-            await build_qcow2_locally(
+            with metrics.stage("qcow2-encrypted"):
+                await build_qcow2_locally(
                 tarball_path=tarball_path,
                 output_path=Path(args.qcow2_output).resolve(),
                 disk_size=args.qcow2_size,
@@ -1144,7 +1234,8 @@ async def main() -> None:
         if args.run_vm_test:
             print("Building unencrypted QCOW2 for post-install VM test...")
             qcow2_path = Path("build-system/catalyst/output/regicide-cosmic-vm-test.qcow2").resolve()
-            await build_qcow2_locally(
+            with metrics.stage("qcow2-vm-test"):
+                await build_qcow2_locally(
                 tarball_path=tarball_path,
                 output_path=qcow2_path,
                 disk_size=args.qcow2_size,
@@ -1176,15 +1267,16 @@ async def main() -> None:
                 )
             iso_image = client.host().file(str(out_dir / "regicide-cosmic.img"))
             sbom_file = client.host().file(str(sbom_path))
-            (
-                img_sig,
-                img_cert,
-                img_bundle,
-                sbom_sig,
-                sbom_cert,
-                sbom_bundle,
-                attestation,
-            ) = await sign_artifacts(client, iso_image, sbom_file, "unused-by-sign-blob")
+            with metrics.stage("signing"):
+                (
+                    img_sig,
+                    img_cert,
+                    img_bundle,
+                    sbom_sig,
+                    sbom_cert,
+                    sbom_bundle,
+                    attestation,
+                ) = await sign_artifacts(client, iso_image, sbom_file, "unused-by-sign-blob")
 
             await img_sig.export(str(out_dir / "regicide-cosmic.img.sig"))
             await img_bundle.export(str(out_dir / "regicide-cosmic.img.bundle"))
@@ -1206,6 +1298,22 @@ async def main() -> None:
             print("Output: build-system/catalyst/output/regicide-cosmic.img.att")
         else:
             print("Skipping Sigstore signing (--skip-sign)")
+
+        metrics.record_artifact("rootfs_tarball", tarball_path)
+        metrics.record_artifact("squashfs", squashfs_path)
+        metrics.record_artifact("sbom", sbom_path)
+        if cache_archive.is_file():
+            metrics.record_artifact("binpkg_cache", cache_archive)
+        if args.iso:
+            metrics.record_artifact(
+                "live_iso", out_dir / f"regicide-cosmic-{args.arch}.iso"
+            )
+        if args.encrypt:
+            metrics.record_artifact("qcow2_encrypted", Path(args.qcow2_output).resolve())
+        if args.run_vm_test:
+            metrics.record_artifact("qcow2_vm_test", qcow2_path)
+        metrics.write()
+        print(f"Build metrics: {out_dir / 'regicide-build-metrics.json'}")
 
 
 if __name__ == "__main__":
