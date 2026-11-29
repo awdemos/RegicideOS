@@ -361,3 +361,4 @@ def test_native_catalyst_accepts_nvidia_licenses():
     )
     content = license_file.read_text()
     assert "*/* NVIDIA-2025 NVIDIA-r2" in content
+    assert "sys-kernel/linux-firmware linux-fw-redistributable" in content
