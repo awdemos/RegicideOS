@@ -59,7 +59,7 @@ RegicideOS is a specialized Gentoo-based Linux distribution focused on:
 
 Currently supported:
 - `x86_64` (AMD64) — primary target
-- `arm64` (AArch64) — experimental; the Dagger pipeline supports `--arch arm64` and can cross-build ARM64 stage4 tarballs on an x86_64 host via qemu-user binfmt. A matching `build-qemu-image-arm64.sh` produces AAVMF/`virt`-machine QCOW2 images.
+- `arm64` (AArch64) — experimental; the Dagger pipeline supports `--arch arm64` and can cross-build ARM64 stage4 tarballs on an x86_64 host via qemu-user binfmt. ARM64 uses the same speed-first compression, parallel exports, direct-rootfs paths, and architecture-specific binpkg cache as amd64. A matching `build-qemu-image-arm64.sh` produces AAVMF/`virt`-machine QCOW2 images.
 
 ---
 

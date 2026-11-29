@@ -270,3 +270,30 @@ def test_dagger_fresh_build_uses_engine_squashfs_even_as_root():
     pipeline = _load_dagger_pipeline()
     source = inspect.getsource(pipeline.main)
     assert "if build_container is not None or os.geteuid() != 0:" in source
+
+
+def test_arm64_uses_speed_profile_and_arch_specific_cache(tmp_path):
+    pipeline = _load_dagger_pipeline()
+    profile = performance.PerformanceProfile(7, 4)
+    archive, manifest = performance.portable_cache_paths(tmp_path, "arm64")
+
+    assert performance.squashfs_arguments(profile)[-2:] == ["-processors", "7"]
+    assert performance.tar_compression_environment(profile) == {"XZ_OPT": "-T7 -1"}
+    assert archive.name == "regicide-binpkgs-arm64.tar"
+    assert manifest.name == "regicide-binpkgs-arm64.manifest"
+    assert '"arm64": "gentoo/stage3:arm64-desktop-systemd"' in inspect.getsource(
+        pipeline.build_cosmic
+    )
+    assert 'else "regicide-arm64-binpkgs-v5"' in inspect.getsource(pipeline.main)
+    assert "rootfs_container" in inspect.signature(pipeline.build_live_iso).parameters
+    assert "GRUB_PLATFORMS=arm64-efi" in inspect.getsource(pipeline.build_live_iso)
+
+
+def test_arm64_vm_builder_uses_speed_first_squashfs():
+    source = (
+        ROOT / "build-system" / "catalyst" / "build-vm-image.sh"
+    ).read_text()
+    assert 'SQUASHFS_COMP_LEVEL="${REGICIDE_SQUASHFS_COMP_LEVEL:-1}"' in source
+    assert 'SQUASHFS_PROCESSORS="${REGICIDE_SQUASHFS_PROCESSORS:-${BUILD_JOBS}}"' in source
+    assert '-Xcompression-level "${SQUASHFS_COMP_LEVEL}"' in source
+    assert '-processors "${SQUASHFS_PROCESSORS}"' in source
