@@ -56,6 +56,21 @@ if [[ ! -f "${SEED_TARBALL}" ]]; then
     mv "${SEED_TARBALL}.tmp" "${SEED_TARBALL}"
 fi
 
+SEED_FIX_MARKER="${SEED_TARBALL}.permissions-fixed"
+if [[ ! -f "${SEED_FIX_MARKER}" ]]; then
+    SEED_FIX_DIR="${CATALYST_TMP}/seed-permissions"
+    rm -rf "${SEED_FIX_DIR}"
+    mkdir -p "${SEED_FIX_DIR}"
+    tar -C "${SEED_FIX_DIR}" -xJf "${SEED_TARBALL}" \
+        --xattrs-include='*.*' --numeric-owner --no-same-permissions
+    chmod 0755 "${SEED_FIX_DIR}/etc" "${SEED_FIX_DIR}/etc/portage"
+    XZ_OPT="-T${BUILD_JOBS} -1" tar -C "${SEED_FIX_DIR}" \
+        -cpJf "${SEED_TARBALL}.tmp" --xattrs-include='*.*' --numeric-owner .
+    mv "${SEED_TARBALL}.tmp" "${SEED_TARBALL}"
+    rm -rf "${SEED_FIX_DIR}"
+    touch "${SEED_FIX_MARKER}"
+fi
+
 ln -sf "${CATALYST_DIR}/overlay" "${CATALYST_TMP}/config/stages/overlay" 2>/dev/null || true
 ln -sf "${CATALYST_DIR}/cosmic-overlay" "${CATALYST_TMP}/config/stages/cosmic-overlay" 2>/dev/null || true
 cp -a "${CATALYST_DIR}/overlay/etc/portage/." "${CATALYST_TMP}/config/stages/"
@@ -67,6 +82,16 @@ cp -a "${REGICIDE_DIR}/overlays/regicide-rust" "${OVERLAY_CACHE}/"
 chmod -R a+rX "${OVERLAY_CACHE}"
 ln -sfn "${OVERLAY_CACHE}/cosmic-overlay" /var/db/repos/cosmic-overlay
 ln -sfn "${OVERLAY_CACHE}/regicide-rust" /var/db/repos/regicide-rust
+mkdir -p "${CATALYST_TMP}/config/stages/package.mask"
+(
+    cd "${OVERLAY_CACHE}/cosmic-overlay"
+    find . -name '*-9999.ebuild' | sed -E 's|^\./([^/]+)/[^/]+/([^/]+)\.ebuild$|=\1/\2|' | sort -u > /tmp/regicide-mask-all
+    find . -name '*.ebuild' ! -name '*-9999.ebuild' -print0 \
+        | xargs -0 grep -hoE '[a-z0-9._-]+/[a-z0-9._-]+-9999' \
+        | sed -E 's|^([a-z0-9._-]+/[a-z0-9._-]+-9999).*$|=\1|' | sort -u > /tmp/regicide-mask-keep
+    echo '=cosmic-utils/minimon-9999' >> /tmp/regicide-mask-keep
+    grep -Fvx -f /tmp/regicide-mask-keep /tmp/regicide-mask-all
+) > "${CATALYST_TMP}/config/stages/package.mask/cosmic-overlay-live"
 
 if [[ -f /tmp/snapshot_hash ]]; then
     SNAPSHOT_HASH=$(cat /tmp/snapshot_hash)
