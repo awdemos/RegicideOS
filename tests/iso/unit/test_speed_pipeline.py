@@ -297,3 +297,11 @@ def test_arm64_vm_builder_uses_speed_first_squashfs():
     assert 'SQUASHFS_PROCESSORS="${REGICIDE_SQUASHFS_PROCESSORS:-${BUILD_JOBS}}"' in source
     assert '-Xcompression-level "${SQUASHFS_COMP_LEVEL}"' in source
     assert '-processors "${SQUASHFS_PROCESSORS}"' in source
+
+
+def test_native_catalyst_build_prepares_stage3_seed():
+    source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    assert 'SEED_DIR="${CATALYST_TMP}/builds/default/stage3-amd64-systemd"' in source
+    assert "latest-stage3-amd64-systemd.txt" in source
+    assert 'if [[ ! -d "${SEED_DIR}" ]]; then' in source
+    assert 'tar -C "${SEED_DIR}" -xJf "${SEED_TARBALL}"' in source
