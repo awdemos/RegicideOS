@@ -9,6 +9,15 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CPU_COUNT="$(nproc)"
+if (( CPU_COUNT > 1 )); then
+    DEFAULT_BUILD_JOBS=$((CPU_COUNT - 1))
+else
+    DEFAULT_BUILD_JOBS=1
+fi
+BUILD_JOBS="${REGICIDE_BUILD_JOBS:-${DEFAULT_BUILD_JOBS}}"
+SQUASHFS_COMP_LEVEL="${REGICIDE_SQUASHFS_COMP_LEVEL:-1}"
+SQUASHFS_PROCESSORS="${REGICIDE_SQUASHFS_PROCESSORS:-${BUILD_JOBS}}"
 
 # ---------------------------------------------------------------------------
 # Argument parsing
@@ -247,7 +256,9 @@ PYEOF
 fi
 
 echo "Packing data disk squashfs..."
-mksquashfs "${DATA_STAGING}" "${DATA_SQUASHFS}" -comp zstd -Xcompression-level 15 -noappend > /dev/null
+mksquashfs "${DATA_STAGING}" "${DATA_SQUASHFS}" \
+    -comp zstd -Xcompression-level "${SQUASHFS_COMP_LEVEL}" \
+    -processors "${SQUASHFS_PROCESSORS}" -noappend > /dev/null
 
 echo "Extracting kernel/initramfs from SquashFS..."
 unsquashfs -no-xattrs -f -d "${WORK_DIR}/sq" "${SQUASHFS}" boot 2>/dev/null
