@@ -133,7 +133,7 @@ If you only need the SquashFS and have already built the stage4 tarball:
 ```bash
 mkdir /tmp/cosmic-root
 tar -C /tmp/cosmic-root -xpJf /var/tmp/catalyst/builds/default/stage4-amd64-systemd-cosmic-*.tar.xz
-mksquashfs /tmp/cosmic-root regicide-cosmic.img -comp zstd -Xcompression-level 19
+mksquashfs /tmp/cosmic-root regicide-cosmic.img -comp zstd -Xcompression-level 1
 ```
 
 ### Deploy to ROOTS
@@ -180,6 +180,21 @@ The pipeline runs six cacheable stages. Use `--plain` (or set `DAGGER_PROGRESS=p
 
 > **Note**: the COSMIC stage compiles many Rust packages from source. The first build can take several hours. Every emerge runs with `--usepkg --binpkg-respect-use=y` (set via `EMERGE_DEFAULT_OPTS` in `stage2-sync.sh`), so subsequent runs reuse the binary packages accumulated in the `binpkgs` Dagger cache volume instead of recompiling, making them much faster. Set `REGICIDE_USE_BINPKGS=0` to force full source builds.
 
+### Speed-first defaults
+
+Builds prioritize wall-clock speed by default:
+
+- xz tarballs and SquashFS use level 1 compression with `nproc - 1` workers, leaving one CPU idle on multi-CPU hosts. `REGICIDE_BUILD_JOBS` overrides the worker count.
+- Artifact chunks export with up to four concurrent workers. Set `REGICIDE_EXPORT_JOBS` to a value from 1 through 4 to change that limit.
+- Package arrays share one Portage dependency-resolution pass per stage, and Portage worker and load-average limits are explicit.
+- Fresh Dagger rootfs trees feed SquashFS and live-initrd generation directly. `--from-tarball` retains the extraction fallback.
+- Dagger uploads only required source inputs, and one synchronized Portage tree is reused by the outer tooling container and inner rootfs.
+- `stage7-check.sh` extracts stage4 once for both SBOM generation and verification.
+
+The existing Dagger binpkg volume remains the warm local cache. The pipeline also writes `output/regicide-binpkgs-<arch>.tar` and its `.manifest` when package metadata changes. Copy both files to another checkout to populate an empty cache volume there. The archive is uncompressed because binpkgs are already compressed, and its member paths are validated before import.
+
+Successful builds write `output/regicide-build-metrics.json` with worker counts, orchestrator stage durations, total duration, and artifact sizes. Metrics do not contain host paths or environment values.
+
 To reuse an existing stage4 tarball or SquashFS, pass:
 
 ```bash
@@ -190,7 +205,9 @@ Environment knobs:
 
 - `REGICIDE_USE_BINPKGS=0` — force full source builds, bypassing the local binpkg cache.
 - `REGICIDE_BINPKGS_DIR=<path>` — override the chroot PKGDIR (defaults to the `regicide-binpkgs-v5` Dagger cache volume in Dagger, or `var/cache/binpkgs` inside the rootfs for manual builds).
-- `REGICIDE_DEFER_FLATPAKS=0` — install the heavy Flatpak apps (protonvpn, Zed, BoxBuddy, ungoogled-chromium, SoundRecorder, virt-manager) at build time instead of via the first-boot `regicide-deferred-flatpaks.service`.
+- `REGICIDE_BUILD_JOBS=<count>` — override compression and Portage workers. The default is `nproc - 1`, with a minimum of 1.
+- `REGICIDE_EXPORT_JOBS=<1-4>` — override concurrent artifact chunk exports. The default is `min(4, build jobs)`.
+- `REGICIDE_DEFER_FLATPAKS=0` — install the heavy Flatpak apps (protonvpn, OpenCode, ungoogled-chromium, BoxBuddy, SoundRecorder, virt-manager) at build time instead of via the first-boot `regicide-deferred-flatpaks.service`. Rio remains pre-installed in both modes.
 - `--skip-sign` — skip Sigstore cosign signing (useful for local test builds without cosign credentials or to speed up iteration).
 
 The SquashFS image is built locally as root; when the pipeline runs unprivileged it is built inside the Dagger engine instead (same as RegicideOSArch), so no host sudo is required.

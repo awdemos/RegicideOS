@@ -22,7 +22,8 @@ build-system/catalyst/
 │   ├── stage3-base.sh
 │   ├── stage4-cosmic.sh
 │   ├── stage5-regicide.sh
-│   └── stage6-finalize.sh
+│   ├── stage6-finalize.sh
+│   └── stage7-check.sh          # Shared SBOM and verification extraction
 ├── overlay/                     # Base Portage overlay config
 └── cosmic-overlay/              # Vendored COSMIC desktop overlay
 ```
@@ -41,6 +42,8 @@ build-system/catalyst/
 ## CONVENTIONS
 - Build artifacts go to `output/`: `stage4-amd64-systemd-cosmic.tar.xz`, `regicide-cosmic.img`, `*.qcow2`.
 - Dagger plain-text logs: `DAGGER_PROGRESS=plain` or `--plain`.
+- Compression defaults prioritize speed: xz level 1 and SquashFS zstd level 1 with `nproc - 1` workers (minimum 1). `REGICIDE_BUILD_JOBS` overrides the worker count.
+- Portable binpkg archives and build metrics are written to `output/`. `stage7-check.sh` shares one stage4 extraction for SBOM and verification.
 - LUKS passphrase file must have no trailing newline; use `printf`.
 - SPICE display during VM build/observation uses port `5920`.
 
