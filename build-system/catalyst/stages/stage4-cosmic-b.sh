@@ -32,8 +32,8 @@ COSMIC_PACKAGES=(
 for pkg in "${COSMIC_PACKAGES[@]}"; do
     echo "Installing ${pkg}..."
     log_status "package" "${pkg}"
-    run_in_chroot emerge -q "$pkg"
 done
+run_in_chroot emerge -q "${COSMIC_PACKAGES[@]}"
 
 echo "Verifying COSMIC greeter binary..."
 if [[ ! -x "${ROOTFS}/usr/bin/cosmic-greeter" ]]; then

@@ -55,14 +55,19 @@ chmod u+w "${ROOTFS}/etc/passwd" "${ROOTFS}/etc/shadow" \
 sed -i 's/^portage:x:[0-9]\+:/portage:x:0:/' "${ROOTFS}/etc/group"
 sed -i 's/^portage:x:[0-9]\+:[0-9]\+:/portage:x:0:0:/' "${ROOTFS}/etc/passwd"
 
-echo "Downloading portage snapshot..."
-if [[ ! -f "${PORTAGE_SNAPSHOT}" ]]; then
-    curl -o "${PORTAGE_SNAPSHOT}" "https://distfiles.gentoo.org/snapshots/portage-latest.tar.xz"
-fi
 if [[ -z "$(ls -A "${ROOTFS}/var/db/repos/gentoo" 2>/dev/null)" ]]; then
-    tar -C "${ROOTFS}/var/db/repos/gentoo" --strip-components=1 -xJf "${PORTAGE_SNAPSHOT}" --no-same-permissions 2>/dev/null || \
-    tar -C "${ROOTFS}/var/db/repos/gentoo" --strip-components=1 -xJf "${PORTAGE_SNAPSHOT}" --no-same-permissions
-    echo "Portage snapshot extracted"
+    if [[ -n "${REGICIDE_HOST_PORTAGE_TREE:-}" && -d "${REGICIDE_HOST_PORTAGE_TREE}" ]]; then
+        echo "Reusing synchronized Portage tree from the tooling container..."
+        cp -a "${REGICIDE_HOST_PORTAGE_TREE}/." "${ROOTFS}/var/db/repos/gentoo/"
+    else
+        echo "Downloading portage snapshot..."
+        if [[ ! -f "${PORTAGE_SNAPSHOT}" ]]; then
+            curl -o "${PORTAGE_SNAPSHOT}" "https://distfiles.gentoo.org/snapshots/portage-latest.tar.xz"
+        fi
+        tar -C "${ROOTFS}/var/db/repos/gentoo" --strip-components=1 -xJf "${PORTAGE_SNAPSHOT}" --no-same-permissions 2>/dev/null || \
+        tar -C "${ROOTFS}/var/db/repos/gentoo" --strip-components=1 -xJf "${PORTAGE_SNAPSHOT}" --no-same-permissions
+        echo "Portage snapshot extracted"
+    fi
 else
     echo "Portage tree already present, skipping snapshot extraction"
 fi

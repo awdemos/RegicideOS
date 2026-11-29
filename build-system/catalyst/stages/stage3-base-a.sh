@@ -33,8 +33,8 @@ PACKAGES=(
 for pkg in "${PACKAGES[@]}"; do
     echo "Installing ${pkg}..."
     log_status "package" "${pkg}"
-    run_in_chroot emerge -q "$pkg"
 done
+run_in_chroot emerge -q "${PACKAGES[@]}"
 
 clean_rootfs_transient
 log_status "complete" "base foundation packages installed"
