@@ -353,3 +353,11 @@ def test_native_catalyst_disables_container_privilege_dropping():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
     assert 'chmod -R a+rX "${CATALYST_TMP}/config/stages"' in source
     assert 'export FEATURES="${FEATURES:-} -userfetch' not in source
+
+
+def test_native_catalyst_accepts_nvidia_licenses():
+    license_file = (
+        ROOT / "build-system" / "catalyst" / "overlay" / "etc" / "portage" / "package.license" / "regicide"
+    )
+    content = license_file.read_text()
+    assert "*/* NVIDIA-2025 NVIDIA-r2" in content
