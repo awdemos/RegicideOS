@@ -780,6 +780,7 @@ async def export_tarball_in_chunks(
     container: dagger.Container,
     container_tar_path: str,
     local_path: Path,
+    export_jobs: int = 4,
 ) -> Path:
     """Export a large tarball in chunks to avoid Dagger fsync deadlocks/timeouts.
 
@@ -789,6 +790,8 @@ async def export_tarball_in_chunks(
     `Server error '502 Bad Gateway'` under Podman and BuildKit's fsutil
     export path.
     """
+    if not 1 <= export_jobs <= 4:
+        raise ValueError("export_jobs must be between 1 and 4")
     local_path = local_path.resolve()
     local_path.parent.mkdir(parents=True, exist_ok=True)
     chunk_dir = "/tmp/regicide-tarball-chunks"
@@ -810,15 +813,31 @@ async def export_tarball_in_chunks(
         raise RuntimeError(f"no tarball chunks produced in {chunk_dir}")
 
     chunk_files: list[Path] = []
-    for name in chunk_names:
-        local_chunk = local_path.parent / name
-        await _export_file_with_retry(split_container.file(f"{chunk_dir}/{name}"), local_chunk)
-        chunk_files.append(local_chunk)
-
-    # Reassemble on the host in a streaming fashion. On failure, remove the
-    # partial output and any chunks already exported so the next run starts
-    # clean instead of reusing stale pieces.
     try:
+        if export_jobs == 1:
+            for name in chunk_names:
+                local_chunk = local_path.parent / name
+                await _export_file_with_retry(
+                    split_container.file(f"{chunk_dir}/{name}"), local_chunk
+                )
+                chunk_files.append(local_chunk)
+        else:
+            semaphore = asyncio.Semaphore(export_jobs)
+            completed: dict[str, Path] = {}
+
+            async def export_one(name: str) -> None:
+                async with semaphore:
+                    local_chunk = local_path.parent / name
+                    await _export_file_with_retry(
+                        split_container.file(f"{chunk_dir}/{name}"), local_chunk
+                    )
+                    completed[name] = local_chunk
+
+            async with asyncio.TaskGroup() as group:
+                for name in chunk_names:
+                    group.create_task(export_one(name))
+            chunk_files = [completed[name] for name in chunk_names]
+
         with local_path.open("wb") as out:
             for chunk in chunk_files:
                 with chunk.open("rb") as src:
@@ -828,8 +847,8 @@ async def export_tarball_in_chunks(
                             break
                         out.write(data)
     except BaseException:
-        for chunk in chunk_files:
-            chunk.unlink(missing_ok=True)
+        for name in chunk_names:
+            (local_path.parent / name).unlink(missing_ok=True)
         local_path.unlink(missing_ok=True)
         raise
 

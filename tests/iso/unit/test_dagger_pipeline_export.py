@@ -169,5 +169,84 @@ class TestExportTarballInChunks(unittest.TestCase):
             self.assertFalse((self.tmpdir / name).exists())
 
 
+class ConcurrentExportContainer:
+    def __init__(self, contents, failures=None):
+        self.contents = contents
+        self.failures = failures or set()
+        self.active = 0
+        self.max_active = 0
+
+    def with_exec(self, _command):
+        return self
+
+    def directory(self, _path):
+        return self
+
+    async def entries(self):
+        return list(self.contents)
+
+    def file(self, path):
+        name = Path(path).name
+        container = self
+
+        class FakeFile:
+            async def export(self, destination):
+                container.active += 1
+                container.max_active = max(container.max_active, container.active)
+                try:
+                    await asyncio.sleep(0.02)
+                    if name in container.failures:
+                        raise FakeTransportError("persistent export failure")
+                    Path(destination).write_bytes(container.contents[name])
+                finally:
+                    container.active -= 1
+
+        return FakeFile()
+
+
+def test_parallel_exports_are_bounded_and_ordered(tmp_path):
+    contents = {
+        "stage4.tar.chunk_0000": b"first",
+        "stage4.tar.chunk_0001": b"second",
+        "stage4.tar.chunk_0002": b"third",
+    }
+    container = ConcurrentExportContainer(contents)
+    output = tmp_path / "stage4.tar"
+
+    asyncio.run(export_tarball_in_chunks(container, "/tmp/stage4.tar", output))
+
+    assert container.max_active == 3
+    assert output.read_bytes() == b"firstsecondthird"
+    assert not list(tmp_path.glob("*.chunk_*"))
+
+
+def test_sequential_export_remains_available(tmp_path):
+    contents = {"a.chunk_0000": b"a", "a.chunk_0001": b"b"}
+    container = ConcurrentExportContainer(contents)
+
+    asyncio.run(
+        export_tarball_in_chunks(
+            container, "/tmp/a.tar", tmp_path / "a.tar", export_jobs=1
+        )
+    )
+
+    assert container.max_active == 1
+
+
+def test_parallel_failure_cleans_every_chunk(tmp_path):
+    contents = {"a.chunk_0000": b"a", "a.chunk_0001": b"b", "a.chunk_0002": b"c"}
+    container = ConcurrentExportContainer(contents, failures={"a.chunk_0001"})
+
+    with pytest.raises(BaseException):
+        asyncio.run(
+            export_tarball_in_chunks(
+                container, "/tmp/a.tar", tmp_path / "a.tar", export_jobs=3
+            )
+        )
+
+    assert not (tmp_path / "a.tar").exists()
+    assert not list(tmp_path.glob("*.chunk_*"))
+
+
 if __name__ == "__main__":
     unittest.main()
