@@ -1096,21 +1096,6 @@ async def main() -> None:
                     profile.export_jobs,
                 )
 
-        print("Loading SBOM for signing...")
-        sbom_env = os.environ.copy()
-        # Never propagate CI secrets into stage scripts.
-        sbom_env.pop("REGICIDE_LUKS_PASSPHRASE", None)
-        sbom_env.pop("COSIGN_PASSWORD", None)
-        sbom_env["REGICIDE_ARCH"] = args.arch
-        # Describe the exact tarball this run uses (--from-tarball may point
-        # elsewhere), not a same-named stale file left in OUTPUT_DIR.
-        sbom_env["REGICIDE_TARBALL"] = str(tarball_path)
-        with metrics.stage("sbom"):
-            subprocess.run(
-                ["./build-system/catalyst/stages/stage7-sbom.sh"],
-                check=True,
-                env=sbom_env,
-            )
         sbom_path = out_dir / "sbom.spdx.json"
 
         # Resolve so the --from-squashfs comparison below compares like with
@@ -1203,7 +1188,7 @@ async def main() -> None:
                 await iso_file.export(str(out_dir / f"regicide-cosmic-{args.arch}.iso"))
             print(f"Output: build-system/catalyst/output/regicide-cosmic-{args.arch}.iso")
 
-        print("Running stage7 verification on host artifacts...")
+        print("Running shared stage7 SBOM and verification on host artifacts...")
         verify_env = os.environ.copy()
         # Never propagate CI secrets into stage scripts.
         verify_env.pop("REGICIDE_LUKS_PASSPHRASE", None)
@@ -1212,7 +1197,7 @@ async def main() -> None:
         verify_env["REGICIDE_TARBALL"] = str(tarball_path)
         with metrics.stage("verification"):
             subprocess.run(
-                ["./build-system/catalyst/stages/stage7-verify.sh"],
+                ["./build-system/catalyst/stages/stage7-check.sh"],
                 check=True,
                 env=verify_env,
             )

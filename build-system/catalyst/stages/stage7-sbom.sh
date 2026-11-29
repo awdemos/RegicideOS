@@ -19,11 +19,18 @@ fi
 # pin the exact tarball the SBOM must describe, instead of whatever same-named
 # file happens to be sitting in OUTPUT_DIR from a previous run.
 TARBALL="${REGICIDE_TARBALL:-${OUTPUT_DIR}/stage4-${REGICIDE_ARCH}-systemd${TARBALL_VARIANT}.tar.xz}"
-ROOTS_DIR="$(mktemp -d -t regicide-sbom-XXXXXX)"
+if [[ -z "${REGICIDE_SBOM_ROOTFS:-}" ]]; then
+    ROOTS_DIR="$(mktemp -d -t regicide-sbom-XXXXXX)"
+    trap 'rm -rf "${ROOTS_DIR}"' EXIT
+else
+    ROOTS_DIR="${REGICIDE_SBOM_ROOTFS}"
+    if [[ ! -d "${ROOTS_DIR}" ]]; then
+        echo "ERROR: shared SBOM rootfs missing: ${ROOTS_DIR}" >&2
+        exit 1
+    fi
+fi
 LEGACY_SBOM_FILE="${OUTPUT_DIR}/sbom.json"
 SPDX_FILE="${OUTPUT_DIR}/sbom.spdx.json"
-
-trap 'rm -rf "${ROOTS_DIR}"' EXIT
 
 log_status "start" "generating SBOM and running package gates"
 echo "Stage 7b: SBOM and package gates..."
@@ -33,10 +40,12 @@ if [[ ! -f "${TARBALL}" ]]; then
     exit 1
 fi
 
-echo "Extracting Portage database from tarball..."
-if ! tar -C "${ROOTS_DIR}" -xpJf "${TARBALL}" ./var/db/pkg 2>/dev/null; then
-    echo "ERROR: failed to extract /var/db/pkg from ${TARBALL}"
-    exit 1
+if [[ -z "${REGICIDE_SBOM_ROOTFS:-}" ]]; then
+    echo "Extracting Portage database from tarball..."
+    if ! tar -C "${ROOTS_DIR}" -xpJf "${TARBALL}" ./var/db/pkg 2>/dev/null; then
+        echo "ERROR: failed to extract /var/db/pkg from ${TARBALL}"
+        exit 1
+    fi
 fi
 
 if [[ ! -d "${ROOTS_DIR}/var/db/pkg" ]]; then
