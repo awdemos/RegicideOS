@@ -301,7 +301,7 @@ def test_arm64_vm_builder_uses_speed_first_squashfs():
 
 def test_native_catalyst_build_prepares_stage3_seed():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
-    assert 'SEED_DIR="${CATALYST_TMP}/builds/default/stage3-amd64-systemd"' in source
+    assert 'SEED_TARBALL="${CATALYST_TMP}/builds/default/stage3-amd64-systemd.tar.xz"' in source
     assert "latest-stage3-amd64-systemd.txt" in source
-    assert 'if [[ ! -d "${SEED_DIR}" ]]; then' in source
-    assert 'tar -C "${SEED_DIR}" -xJf "${SEED_TARBALL}"' in source
+    assert 'if [[ ! -f "${SEED_TARBALL}" ]]; then' in source
+    assert 'tar -C "${SEED_DIR}"' not in source
