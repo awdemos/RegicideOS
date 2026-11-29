@@ -38,6 +38,28 @@ mkdir -p "${CATALYST_TMP}/config/stages"
 mkdir -p "${CATALYST_TMP}/builds/default"
 mkdir -p "${CATALYST_TMP}/tmp"
 
+SEED_DIR="${CATALYST_TMP}/builds/default/stage3-amd64-systemd"
+SEED_TARBALL="${CATALYST_TMP}/stage3-amd64-systemd.tar.xz"
+if [[ ! -d "${SEED_DIR}" ]]; then
+    if [[ ! -f "${SEED_TARBALL}" ]]; then
+        echo "Downloading Gentoo stage3 seed..."
+        LATEST_URL="https://distfiles.gentoo.org/releases/amd64/autobuilds/current-stage3-amd64-systemd/latest-stage3-amd64-systemd.txt"
+        STAGE3_PATH="$(curl -fsSL "${LATEST_URL}" | awk '/\.tar\.xz/{print $1; exit}')"
+        if [[ -z "${STAGE3_PATH}" ]]; then
+            echo "ERROR: could not determine the stage3 download path" >&2
+            exit 1
+        fi
+        curl -fL -o "${SEED_TARBALL}.tmp" \
+            "https://distfiles.gentoo.org/releases/amd64/autobuilds/current-stage3-amd64-systemd/${STAGE3_PATH}"
+        mv "${SEED_TARBALL}.tmp" "${SEED_TARBALL}"
+    fi
+    echo "Extracting Gentoo stage3 seed..."
+    mkdir -p "${SEED_DIR}"
+    tar -C "${SEED_DIR}" -xJf "${SEED_TARBALL}" \
+        --xattrs-include='*.*' --numeric-owner --no-same-permissions \
+        --exclude='./dev/*'
+fi
+
 ln -sf "${CATALYST_DIR}/overlay" "${CATALYST_TMP}/config/stages/overlay" 2>/dev/null || true
 ln -sf "${CATALYST_DIR}/cosmic-overlay" "${CATALYST_TMP}/config/stages/cosmic-overlay" 2>/dev/null || true
 
