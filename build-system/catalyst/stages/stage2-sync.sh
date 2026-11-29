@@ -12,7 +12,7 @@ mkdir -p "${ROOTFS}/etc/portage"
 # reuse previously built binpkgs instead of recompiling. FEATURES=buildpkg
 # keeps producing binpkgs for anything that still needs a source build.
 # Set REGICIDE_USE_BINPKGS=0 to force source builds.
-EMERGE_OPTS="--jobs --load-average"
+EMERGE_OPTS="--jobs=${BUILD_JOBS} --load-average=${BUILD_JOBS}"
 if [[ "${REGICIDE_USE_BINPKGS:-1}" != "0" ]]; then
     # --rebuilt-binaries: without it, --usepkg silently installs a cached
     # binpkg even when the ebuild changed but its version did not, so overlay
@@ -29,10 +29,10 @@ CFLAGS="\${COMMON_FLAGS}"
 CXXFLAGS="\${COMMON_FLAGS}"
 FCFLAGS="\${COMMON_FLAGS}"
 FFLAGS="\${COMMON_FLAGS}"
-MAKEOPTS="-j8"
-NINJAFLAGS="-j8"
-SAMUFLAGS="-j8"
-CARGO_BUILD_JOBS="8"
+MAKEOPTS="-j${BUILD_JOBS}"
+NINJAFLAGS="-j${BUILD_JOBS}"
+SAMUFLAGS="-j${BUILD_JOBS}"
+CARGO_BUILD_JOBS="${BUILD_JOBS}"
 USE="wayland dist-kernel fuse flatpak gstreamer lvm networkmanager nls pipewire pipewire-alsa policykit udev usb screencast ${GENTOO_VIDEO_CARDS} vaapi vpx xkb"
 FEATURES="parallel-fetch buildpkg -ipc-sandbox -network-sandbox -pid-sandbox -userfetch -usersandbox -userpriv"
 ACCEPT_LICENSE="*"
@@ -83,9 +83,14 @@ cosmic-utils/* ~arm64
 EOF
 fi
 
-echo "Syncing Portage tree..."
-log_status "sync" "emerge-webrsync"
-run_in_chroot emerge-webrsync
+if [[ "${REGICIDE_PORTAGE_SYNCED:-0}" == "1" ]]; then
+    echo "Portage tree already synchronized by the tooling container."
+    log_status "sync" "reused synchronized portage tree"
+else
+    echo "Syncing Portage tree..."
+    log_status "sync" "emerge-webrsync"
+    run_in_chroot emerge-webrsync
+fi
 
 echo "Updating @world..."
 log_status "world-update" "emerge -uDNq @world"

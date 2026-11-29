@@ -22,8 +22,8 @@ REGICIDE_PACKAGES=(
 for pkg in "${REGICIDE_PACKAGES[@]}"; do
     echo "Installing ${pkg}..."
     log_status "package" "${pkg}"
-    run_in_chroot emerge -q "$pkg"
 done
+run_in_chroot emerge -q "${REGICIDE_PACKAGES[@]}"
 
 # btrfs-assistant is optional: upstream 2.2 often fails with newer Qt6/gcc.
 if run_in_chroot emerge -q sys-fs/btrfs-assistant; then

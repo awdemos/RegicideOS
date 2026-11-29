@@ -404,10 +404,9 @@ EOF
     flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo || true
     # COSMIC applets such as Minimon are published in the cosmic Flatpak repo.
     flatpak remote-add --if-not-exists cosmic https://apt.pop-os.org/cosmic/cosmic.flatpakrepo || true
-    # Pre-install Rio terminal, OpenCode, and ungoogled-chromium from Flathub
-    # so they are available out-of-the-box. Allow failure because flatpak
-    # install can require a network/reachable repo.
-    flatpak install --noninteractive flathub com.rioterm.Rio ai.opencode.opencode io.github.ungoogled_software.ungoogled_chromium || true
+    # Keep the terminal available out-of-the-box. Defer larger applications
+    # because Flatpak downloads dominate finalization on a cold build.
+    flatpak install --noninteractive flathub com.rioterm.Rio || true
 
     # Defer heavy Flatpak apps to a first-boot service, matching the Arch
     # variant. Set REGICIDE_DEFER_FLATPAKS=0 to install them at build time.
@@ -421,6 +420,8 @@ flatpak remote-add --system flathub https://flathub.org/repo/flathub.flatpakrepo
 flatpak remote-add --system --if-not-exists cosmic https://apt.pop-os.org/cosmic/cosmic.flatpakrepo || true
 for app in \
     com.protonvpn.www \
+    ai.opencode.opencode \
+    io.github.ungoogled_software.ungoogled_chromium \
     io.github.dvlv.boxbuddyrs \
     org.gnome.SoundRecorder \
     org.virt_manager.virt-manager; do
@@ -449,6 +450,8 @@ SVCEOF
     else
         for app in \
             com.protonvpn.www \
+            ai.opencode.opencode \
+            io.github.ungoogled_software.ungoogled_chromium \
             io.github.dvlv.boxbuddyrs \
             org.gnome.SoundRecorder \
             org.virt_manager.virt-manager; do
@@ -552,7 +555,7 @@ OUTPUT_FILE="${OUTPUT_DIR}/${TARBALL_NAME}"
 # stage7-sbom and stage8-vm-test key off the same filename pattern.
 export REGICIDE_HEADLESS
 
-tar -C "${ROOTFS}" -cpJf "${OUTPUT_FILE}" \
+XZ_OPT="-T${BUILD_JOBS} -1" tar -C "${ROOTFS}" -cpJf "${OUTPUT_FILE}" \
     --xattrs-include='*.*' \
     --numeric-owner \
     --exclude='./var/tmp/*' \

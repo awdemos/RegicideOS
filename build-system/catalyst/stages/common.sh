@@ -41,6 +41,22 @@ export ROOTFS
 export REGICIDE_BUILD_DIR
 export OUTPUT_DIR
 
+if [[ -z "${REGICIDE_BUILD_JOBS:-}" ]]; then
+    CPU_COUNT="$(nproc)"
+    if (( CPU_COUNT > 1 )); then
+        BUILD_JOBS=$((CPU_COUNT - 1))
+    else
+        BUILD_JOBS=1
+    fi
+else
+    BUILD_JOBS="${REGICIDE_BUILD_JOBS}"
+fi
+if ! [[ "${BUILD_JOBS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: REGICIDE_BUILD_JOBS must be a positive integer" >&2
+    exit 1
+fi
+export BUILD_JOBS
+
 # PKGDIR for the chroot. Defaults to a directory inside the rootfs so manual
 # host builds keep binpkgs next to the rootfs. The Dagger pipeline sets
 # REGICIDE_BINPKGS_DIR to its named binpkgs cache volume so binary packages
