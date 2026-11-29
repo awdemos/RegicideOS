@@ -241,3 +241,26 @@ def test_dagger_source_is_allowlisted_and_cache_is_wired():
     main_source = inspect.getsource(pipeline.main)
     assert "export_binpkg_cache" in main_source
     assert "BuildMetrics" in main_source
+
+
+def test_verify_wrapper_shares_one_extraction():
+    wrapper = _stage("stage7-check.sh")
+    assert wrapper.count("tar -C \"${ROOTS_DIR}\" -xpJf") == 1
+    assert "REGICIDE_SBOM_ROOTFS" in wrapper
+    assert "REGICIDE_VERIFY_ROOTFS" in wrapper
+    assert wrapper.index("stage7-sbom.sh") < wrapper.index("stage7-verify.sh")
+
+    sbom = _stage("stage7-sbom.sh")
+    verify = _stage("stage7-verify.sh")
+    assert "REGICIDE_SBOM_ROOTFS" in sbom
+    assert "REGICIDE_VERIFY_ROOTFS" in verify
+    assert 'if [[ -z "${REGICIDE_SBOM_ROOTFS:-}" ]]; then' in sbom
+    assert 'if [[ -z "${REGICIDE_VERIFY_ROOTFS:-}" ]]; then' in verify
+
+
+def test_verify_pipeline_uses_shared_wrapper():
+    pipeline = _load_dagger_pipeline()
+    source = inspect.getsource(pipeline.main)
+    assert source.count("stage7-check.sh") == 1
+    assert '["./build-system/catalyst/stages/stage7-sbom.sh"]' not in source
+    assert '["./build-system/catalyst/stages/stage7-verify.sh"]' not in source
