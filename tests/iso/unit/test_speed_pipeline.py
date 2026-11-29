@@ -333,3 +333,8 @@ def test_native_catalyst_overlay_keywords_and_live_masks():
     assert "=cosmic-base/*-9999" in masks
     assert "=cosmic-extra/*-9999" in masks
     assert "=cosmic-utils/*-9999" not in masks
+
+
+def test_native_catalyst_merges_portage_config_into_confdir():
+    source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    assert 'cp -a "${CATALYST_DIR}/overlay/etc/portage/." "${CATALYST_TMP}/config/stages/"' in source

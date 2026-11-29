@@ -58,6 +58,7 @@ fi
 
 ln -sf "${CATALYST_DIR}/overlay" "${CATALYST_TMP}/config/stages/overlay" 2>/dev/null || true
 ln -sf "${CATALYST_DIR}/cosmic-overlay" "${CATALYST_TMP}/config/stages/cosmic-overlay" 2>/dev/null || true
+cp -a "${CATALYST_DIR}/overlay/etc/portage/." "${CATALYST_TMP}/config/stages/"
 OVERLAY_CACHE="${CATALYST_TMP}/overlay-cache"
 rm -rf "${OVERLAY_CACHE}"
 mkdir -p "${OVERLAY_CACHE}" /var/db/repos
