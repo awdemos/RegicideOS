@@ -373,3 +373,8 @@ def test_native_catalyst_dependency_constraints():
     assert "app-containers/container-libs extra" in package_use
     assert "net-firewall/nftables json" in package_use
     assert ">sys-fs/zfs-2.3.9" in zfs_mask
+
+    licenses = (overlay / "package.license" / "regicide").read_text()
+    llvm_mask = (overlay / "package.mask" / "llvm-version").read_text()
+    assert "media-fonts/font-bh-ttf bh-luxi" in licenses
+    assert ">=llvm-runtimes/libclc-23" in llvm_mask
