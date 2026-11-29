@@ -384,8 +384,8 @@ The RegicideOS installer performs these steps:
    - Root password is intentionally unset; set it after first login with `sudo passwd root`
 
 8. **Application Installation**
-   - Pre-installed Flatpaks: Rio terminal, OpenCode, ungoogled-chromium
-   - Deferred first-boot Flatpaks (`regicide-deferred-flatpaks.service`): ProtonVPN, BoxBuddy, SoundRecorder, virt-manager
+   - Pre-installed Flatpak: Rio terminal
+   - Deferred first-boot Flatpaks (`regicide-deferred-flatpaks.service`): ProtonVPN, OpenCode, ungoogled-chromium, BoxBuddy, SoundRecorder, virt-manager
    - btrfs-assistant for graphical Btrfs snapshot management
    - Distrobox containers for isolated workspaces
 
@@ -1267,7 +1267,7 @@ A fallback account exists for lockout scenarios:
 
 - SSH host keys are **not** baked into the image; `regicide-ssh-keygen.service` generates them on first boot.
 - `sshd` runs under socket activation (`sshd.socket`), not a permanent listener.
-- The `regicide-deferred-flatpaks.service` installs the deferred Flatpak set (ProtonVPN, BoxBuddy, SoundRecorder, virt-manager) once networking is up, then disables itself.
+- The `regicide-deferred-flatpaks.service` installs the deferred Flatpak set (ProtonVPN, OpenCode, ungoogled-chromium, BoxBuddy, SoundRecorder, virt-manager) once networking is up, then disables itself.
 
 ---
 
@@ -1600,7 +1600,7 @@ The Dagger pipeline (`build-system/dagger_pipeline.py`) runs these stages. Each 
 | 4b | `stage4-cosmic-b.sh` | Remaining COSMIC apps (Rust compiles) + vendored minimon |
 | 5 | `stage5-regicide.sh` | RegicideOS tools: installer, btrfs-assistant, fastfetch |
 | 6 | `stage6-finalize.sh` | `/etc` perms, users (regicide + recovery), COSMIC defaults, Flatpaks (build-time + deferred), services (incl. NM-initrd mask), dracut, regicide-update tools, stage4 tarball |
-| 7/7b | `stage7-verify.sh`, `stage7-sbom.sh` | Artifact verification gates + SBOM generation |
+| 7/7b | `stage7-check.sh` | One shared extraction for artifact verification gates + SBOM generation |
 | 8 | `stage8-vm-test.sh` | Optional post-install VM smoke suite |
 
 **Key knobs (environment):**
@@ -1664,7 +1664,7 @@ The Dagger pipeline (`build-system/dagger_pipeline.py`) runs these stages. Each 
 - Automatic rollback on failed transactions via `regicide-rollback-apply.service`
 - btrfs-assistant GUI for snapshot management
 - ARM64 (aarch64) pipeline support: `--arch arm64` Dagger builds + AAVMF-based QCOW2 builder
-- Pre-installed Flatpaks (Rio, OpenCode, ungoogled-chromium) + deferred first-boot set
+- Pre-installed Rio + deferred first-boot set; OpenCode and ungoogled-chromium later joined the deferred set for speed-first builds
 
 **Changed:**
 - `/etc` and `/var` are now real Btrfs subvolumes on OVERLAY (replacing overlayfs in VM images — fixes EXDEV early-boot failures)
