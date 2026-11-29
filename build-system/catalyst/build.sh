@@ -59,8 +59,8 @@ if [[ ! -f "${SEED_TARBALL}" ]]; then
     mv "${SEED_TARBALL}.tmp" "${SEED_TARBALL}"
 fi
 
-SEED_FIX_MARKER="${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed"
-rm -f "${SEED_TARBALL}.permissions-fixed"
+SEED_FIX_MARKER="${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed-v2"
+rm -f "${SEED_TARBALL}.permissions-fixed" "${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed"
 if [[ ! -f "${SEED_FIX_MARKER}" ]]; then
     SEED_FIX_DIR="${CATALYST_TMP}/seed-permissions"
     rm -rf "${SEED_FIX_DIR}"
@@ -68,6 +68,7 @@ if [[ ! -f "${SEED_FIX_MARKER}" ]]; then
     tar -C "${SEED_FIX_DIR}" -xJf "${SEED_TARBALL}" \
         --xattrs-include='*.*' --numeric-owner --no-same-permissions
     chmod 0755 "${SEED_FIX_DIR}/etc" "${SEED_FIX_DIR}/etc/portage"
+    chmod 1777 "${SEED_FIX_DIR}/tmp"
     XZ_OPT="-T${BUILD_JOBS} -1" tar -C "${SEED_FIX_DIR}" \
         -cpJf "${SEED_TARBALL}.tmp" --xattrs-include='*.*' --numeric-owner .
     mv "${SEED_TARBALL}.tmp" "${SEED_TARBALL}"
