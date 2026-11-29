@@ -347,3 +347,8 @@ def test_native_catalyst_seed_allows_portage_access():
 def test_native_catalyst_merges_portage_config_into_confdir():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
     assert 'cp -a "${CATALYST_DIR}/overlay/etc/portage/." "${CATALYST_TMP}/config/stages/"' in source
+
+
+def test_native_catalyst_disables_container_privilege_dropping():
+    source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    assert 'export FEATURES="${FEATURES:-} -userfetch -userpriv -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"' in source

@@ -122,6 +122,7 @@ echo "Building RegicideOS COSMIC stage4..."
 echo "  Spec: ${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 echo "  Output: ${CATALYST_TMP}/builds/default/"
 
+export FEATURES="${FEATURES:-} -userfetch -userpriv -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"
 catalyst -a -f "${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 
 TARBALL=$(ls -t "${CATALYST_TMP}/builds/default/"stage4-amd64-systemd-cosmic-*.tar.xz 2>/dev/null | head -n1)
