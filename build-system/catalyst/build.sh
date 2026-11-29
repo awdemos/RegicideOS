@@ -96,6 +96,7 @@ mkdir -p "${CATALYST_TMP}/config/stages/package.mask"
     echo '=cosmic-utils/minimon-9999' >> /tmp/regicide-mask-keep
     grep -Fvx -f /tmp/regicide-mask-keep /tmp/regicide-mask-all
 ) > "${CATALYST_TMP}/config/stages/package.mask/cosmic-overlay-live"
+chmod -R a+rX "${CATALYST_TMP}/config/stages"
 
 if [[ -f /tmp/snapshot_hash ]]; then
     SNAPSHOT_HASH=$(cat /tmp/snapshot_hash)
@@ -122,7 +123,6 @@ echo "Building RegicideOS COSMIC stage4..."
 echo "  Spec: ${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 echo "  Output: ${CATALYST_TMP}/builds/default/"
 
-export FEATURES="${FEATURES:-} -userfetch -userpriv -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"
 catalyst -a -f "${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 
 TARBALL=$(ls -t "${CATALYST_TMP}/builds/default/"stage4-amd64-systemd-cosmic-*.tar.xz 2>/dev/null | head -n1)
