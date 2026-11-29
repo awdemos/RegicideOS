@@ -305,6 +305,7 @@ def test_native_catalyst_build_prepares_stage3_seed():
     assert "latest-stage3-amd64-systemd.txt" in source
     assert 'if [[ ! -f "${SEED_TARBALL}" ]]; then' in source
     assert 'tar -C "${SEED_DIR}"' not in source
+    assert 'rm -rf "${CATALYST_TMP}/builds/default/stage3-amd64-systemd"' in source
 
 
 def test_native_catalyst_build_prepares_snapshot():
