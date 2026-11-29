@@ -327,12 +327,19 @@ def test_native_catalyst_build_links_required_overlays():
 def test_native_catalyst_overlay_keywords_and_live_masks():
     overlay = ROOT / "build-system" / "catalyst" / "overlay" / "etc" / "portage"
     keywords = (overlay / "package.accept_keywords" / "regicide").read_text()
-    masks = (overlay / "package.mask" / "cosmic-overlay-live").read_text()
     assert "*/* ~amd64" in keywords
     assert "regicide-tools/* **" in keywords
-    assert "=cosmic-base/*-9999" in masks
-    assert "=cosmic-extra/*-9999" in masks
-    assert "=cosmic-utils/*-9999" not in masks
+
+    source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    assert "find . -name '*-9999.ebuild'" in source
+    assert '> "${CATALYST_TMP}/config/stages/package.mask/cosmic-overlay-live"' in source
+    assert "=cosmic-base/*-9999" not in source
+
+
+def test_native_catalyst_seed_allows_portage_access():
+    source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    assert 'chmod 0755 "${SEED_FIX_DIR}/etc" "${SEED_FIX_DIR}/etc/portage"' in source
+    assert 'SEED_FIX_MARKER="${SEED_TARBALL}.permissions-fixed"' in source
 
 
 def test_native_catalyst_merges_portage_config_into_confdir():
