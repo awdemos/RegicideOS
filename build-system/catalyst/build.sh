@@ -39,6 +39,9 @@ mkdir -p "${CATALYST_TMP}/builds/default"
 mkdir -p "${CATALYST_TMP}/tmp"
 
 SEED_TARBALL="${CATALYST_TMP}/builds/default/stage3-amd64-systemd.tar.xz"
+if [[ -d "${CATALYST_TMP}/builds/default/stage3-amd64-systemd" ]]; then
+    rm -rf "${CATALYST_TMP}/builds/default/stage3-amd64-systemd"
+fi
 LEGACY_SEED_TARBALL="${CATALYST_TMP}/stage3-amd64-systemd.tar.xz"
 if [[ ! -f "${SEED_TARBALL}" && -f "${LEGACY_SEED_TARBALL}" ]]; then
     mv "${LEGACY_SEED_TARBALL}" "${SEED_TARBALL}"
