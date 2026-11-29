@@ -97,3 +97,64 @@ def test_cache_import_rejects_unsafe_archive_before_dagger(tmp_path):
         asyncio.run(
             binpkg_cache.import_binpkg_cache(None, None, archive, None)
         )
+
+
+STAGES = ROOT / "build-system" / "catalyst" / "stages"
+
+
+def _stage(name: str) -> str:
+    return (STAGES / name).read_text()
+
+
+@pytest.mark.parametrize(
+    ("filename", "array"),
+    [
+        ("stage3-base-a.sh", "PACKAGES"),
+        ("stage3-base-b.sh", "PACKAGES"),
+        ("stage3-base-c.sh", "PACKAGES"),
+        ("stage3-base-d.sh", "PACKAGES"),
+        ("stage3-base-e.sh", "PACKAGES"),
+        ("stage3-base-f.sh", "PACKAGES"),
+        ("stage4-cosmic-a.sh", "COSMIC_PACKAGES"),
+        ("stage4-cosmic-b.sh", "COSMIC_PACKAGES"),
+        ("stage5-regicide.sh", "REGICIDE_PACKAGES"),
+    ],
+)
+def test_stage_packages_are_batched(filename, array):
+    source = _stage(filename)
+    assert 'run_in_chroot emerge -q "$pkg"' not in source
+    assert source.count(f'run_in_chroot emerge -q "${{{array}[@]}}"') == 1
+
+
+def test_stage_worker_limits_are_explicit():
+    common = _stage("common.sh")
+    sync = _stage("stage2-sync.sh")
+    assert "BUILD_JOBS=" in common and "nproc" in common
+    assert 'EMERGE_OPTS="--jobs=${BUILD_JOBS} --load-average=${BUILD_JOBS}' in sync
+    for setting in ["MAKEOPTS", "NINJAFLAGS", "SAMUFLAGS", "CARGO_BUILD_JOBS"]:
+        assert f'{setting}="' in sync
+        assert "BUILD_JOBS" in sync
+
+
+def test_stage_portage_snapshot_is_reused():
+    setup = _stage("stage1-setup.sh")
+    sync = _stage("stage2-sync.sh")
+    assert "REGICIDE_HOST_PORTAGE_TREE" in setup
+    assert 'REGICIDE_PORTAGE_SYNCED:-0' in sync
+
+
+def test_stage_tarball_uses_parallel_level_one_xz():
+    finalize = _stage("stage6-finalize.sh")
+    assert 'XZ_OPT="-T${BUILD_JOBS} -1" tar -C "${ROOTFS}" -cpJf' in finalize
+
+
+def test_stage_defers_opencode_and_chromium_but_not_rio():
+    finalize = _stage("stage6-finalize.sh")
+    assert "flatpak install --noninteractive flathub com.rioterm.Rio || true" in finalize
+    assert finalize.count("ai.opencode.opencode") == 2
+    assert finalize.count("io.github.ungoogled_software.ungoogled_chromium") == 2
+
+
+def test_stage_optional_btrfs_assistant_remains_independent():
+    regicide = _stage("stage5-regicide.sh")
+    assert "if run_in_chroot emerge -q sys-fs/btrfs-assistant; then" in regicide
