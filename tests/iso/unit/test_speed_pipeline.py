@@ -362,3 +362,14 @@ def test_native_catalyst_accepts_nvidia_licenses():
     content = license_file.read_text()
     assert "*/* NVIDIA-2025 NVIDIA-r2" in content
     assert "sys-kernel/linux-firmware linux-fw-redistributable" in content
+
+
+def test_native_catalyst_dependency_constraints():
+    overlay = ROOT / "build-system" / "catalyst" / "overlay" / "etc" / "portage"
+    package_use = (overlay / "package.use" / "regicide-deps").read_text()
+    zfs_mask = (overlay / "package.mask" / "zfs-version").read_text()
+    assert ">=net-libs/ngtcp2-1.22.0 gnutls" in package_use
+    assert "sys-fs/zfs PYTHON_TARGETS: python3_13" in package_use
+    assert "app-containers/container-libs extra" in package_use
+    assert "net-firewall/nftables json" in package_use
+    assert ">sys-fs/zfs-2.3.9" in zfs_mask
