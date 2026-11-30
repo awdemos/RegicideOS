@@ -1,10 +1,8 @@
 """
 Unit tests for the first-user GPU rental homepage and desktop shortcut.
 
-These tests validate the source assets in data/homepage/ and the staging logic
-in stage6-finalize.sh without requiring a full Catalyst build. They use shell
-snippets extracted from stage6-finalize.sh against a fake rootfs tree so that
-stage behavior changes are caught quickly in CI.
+These tests validate the source assets in data/homepage/ and the staging and
+installation logic without requiring a full Catalyst build.
 """
 
 from pathlib import Path
@@ -14,6 +12,8 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DATA_HOMEPAGE = REPO_ROOT / "data" / "homepage"
 STAGE6_SCRIPT = REPO_ROOT / "build-system" / "catalyst" / "stages" / "stage6-finalize.sh"
+FINALIZER_SCRIPT = REPO_ROOT / "build-system" / "catalyst" / "stage4-systemd-cosmic.sh"
+STAGING_SCRIPT = REPO_ROOT / "build-system" / "catalyst" / "stage-update-sources.sh"
 STAGE7_SCRIPT = REPO_ROOT / "build-system" / "catalyst" / "stages" / "stage7-verify.sh"
 
 
@@ -56,18 +56,18 @@ def test_desktop_shortcut_points_to_local_page(homepage_files):
     assert "Exec=xdg-open /home/regicide/homepage.html" in content
 
 
-def test_stage6_script_stages_homepage_assets():
-    """stage6-finalize.sh must copy the homepage files into the staging area."""
-    script = STAGE6_SCRIPT.read_text()
+def test_staging_script_includes_homepage_assets():
+    """The shared staging helper must copy the homepage files into the rootfs."""
+    script = STAGING_SCRIPT.read_text()
     assert "data/homepage/homepage.html" in script
     assert "data/homepage/Rent-a-GPU.desktop" in script
     assert "homepage.html" in script
     assert "Rent-a-GPU.desktop" in script
 
 
-def test_stage6_script_installs_homepage_into_regicide_home():
-    """stage6-finalize.sh must install the assets to /home/regicide inside the rootfs."""
-    script = STAGE6_SCRIPT.read_text()
+def test_shared_finalizer_installs_homepage_into_regicide_home():
+    """The shared finalizer must install the assets into the native and Dagger rootfs."""
+    script = FINALIZER_SCRIPT.read_text()
     assert "/home/regicide/homepage.html" in script
     assert "/home/regicide/Desktop/Rent-a-GPU.desktop" in script
 
