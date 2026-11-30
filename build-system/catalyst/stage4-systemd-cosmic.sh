@@ -368,11 +368,14 @@ systemctl enable wireplumber.service || true
 systemctl enable sshd.socket || true
 
 rm -f /boot/*.old
-# Gentoo kernels are installed as /boot/kernel-*; create the canonical
-# /boot/vmlinuz symlink so installers and verifiers have a stable path.
+# Gentoo kernels are installed as /boot/kernel-* or /boot/vmlinuz-*; create
+# the canonical /boot/vmlinuz symlink without failing when only one exists.
 if [[ ! -f /boot/vmlinuz ]]; then
-    latest_kernel="$(ls -1v /boot/kernel-* /boot/vmlinuz-* 2>/dev/null | tail -n1)"
-    if [[ -n "${latest_kernel}" ]]; then
+    shopt -s nullglob
+    kernels=(/boot/kernel-* /boot/vmlinuz-*)
+    shopt -u nullglob
+    if (( ${#kernels[@]} > 0 )); then
+        latest_kernel="$(printf '%s\n' "${kernels[@]}" | sort -V | tail -n1)"
         ln -sf "$(basename "${latest_kernel}")" /boot/vmlinuz
     fi
 fi
