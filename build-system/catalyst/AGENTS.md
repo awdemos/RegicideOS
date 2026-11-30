@@ -10,7 +10,8 @@ Gentoo Catalyst stage4 builder for RegicideOS: produces a stage4 tarball and a l
 build-system/catalyst/
 ├── build.sh                     # Root-required Catalyst wrapper
 ├── stage4-systemd-cosmic.spec   # Stage4 package/profile spec
-├── stage4-systemd-cosmic.sh     # Post-build chroot configuration
+├── stage4-systemd-cosmic.sh     # Shared native/Dagger chroot finalization
+├── stage-update-sources.sh      # Stage update tools and desktop assets
 ├── build-vm-image.sh            # Bootable QCOW2 builder (KVM-based)
 ├── build-qemu-image.sh          # In-VM disk image installer
 ├── vm-builder.sh                # Script run inside the builder VM
@@ -32,7 +33,7 @@ build-system/catalyst/
 | Task | Location | Notes |
 |------|----------|-------|
 | Add/remove stage4 packages | `stage4-systemd-cosmic.spec` | Profile `default/linux/amd64/23.0/desktop/systemd` |
-| Change post-build config | `stage4-systemd-cosmic.sh` | Root password `regicide`, service enables, dracut |
+| Change post-build config | `stage4-systemd-cosmic.sh` | Shared by native Catalyst and stage6; root password unset, user setup, service enables, dracut |
 | Build the OS image | `build.sh` | Requires root + `dev-util/catalyst` on a Gentoo host |
 | Build a QCOW2 VM image | `build-vm-image.sh` | Boots stage4 in KVM to avoid loop-device limits |
 | Encrypted ROOTS image | `build-qemu-image.sh` | LUKS2 + custom `99regicide-crypt` dracut module |
