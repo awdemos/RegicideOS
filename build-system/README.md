@@ -207,7 +207,7 @@ Environment knobs:
 - `REGICIDE_BINPKGS_DIR=<path>` — override the chroot PKGDIR (defaults to the `regicide-binpkgs-v5` Dagger cache volume in Dagger, or `var/cache/binpkgs` inside the rootfs for manual builds).
 - `REGICIDE_BUILD_JOBS=<count>` — override compression and Portage workers. The default is `nproc - 1`, with a minimum of 1.
 - `REGICIDE_EXPORT_JOBS=<1-4>` — override concurrent artifact chunk exports. The default is `min(4, build jobs)`.
-- `REGICIDE_DEFER_FLATPAKS=0` — install the heavy Flatpak apps (protonvpn, OpenCode, ungoogled-chromium, BoxBuddy, SoundRecorder, virt-manager) at build time instead of via the first-boot `regicide-deferred-flatpaks.service`. Rio remains pre-installed in both modes.
+- `REGICIDE_DEFER_FLATPAKS=0` — install the heavy Flatpak apps (protonvpn, OpenCode, ungoogled-chromium, BoxBuddy, SoundRecorder, virt-manager) at build time instead of via the first-boot `regicide-deferred-flatpaks.service`. Rio is not pre-installed.
 - `--skip-sign` — skip Sigstore cosign signing (useful for local test builds without cosign credentials or to speed up iteration).
 
 The SquashFS image is built locally as root; when the pipeline runs unprivileged it is built inside the Dagger engine instead (same as RegicideOSArch), so no host sudo is required.

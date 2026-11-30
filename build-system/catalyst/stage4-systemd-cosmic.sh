@@ -99,11 +99,9 @@ if [[ -f /var/tmp/regicide_update_src/data/homepage/homepage.html ]]; then
     chmod 0644 /home/regicide/Desktop/Rent-a-GPU.desktop
 fi
 
-# Suppress the common "tty: ttyname error" message from flatpak terminal
-# emulators (e.g. Rio) when shell startup files run `mesg n` without a TTY.
+# Suppress the common "tty: ttyname error" message from terminal
+# emulators when shell startup files run `mesg n` without a TTY.
 # Write a minimal .profile that guards `mesg n` against missing TTY.
-# This avoids the "tty: ttyname error" message from flatpak terminal
-# emulators such as Rio when launched without a controlling terminal.
 cat > /home/regicide/.profile <<PROFILE
 # Source global bash settings if available
 if [ -f /etc/profile ]; then
@@ -282,7 +280,7 @@ if [[ "${REGICIDE_SKIP_COSMIC:-0}" != "1" ]]; then
     mkdir -p /home/regicide/.config/cosmic/com.system76.CosmicComp/v1
     printf false > /home/regicide/.config/cosmic/com.system76.CosmicComp/v1/active_hint
 
-    # Pin Rio terminal to the dock alongside the default COSMIC apps.
+    # Pin the default COSMIC apps to the dock.
     mkdir -p /home/regicide/.config/cosmic/com.system76.CosmicAppList/v1
     cat > /home/regicide/.config/cosmic/com.system76.CosmicAppList/v1/favorites <<'FAVEOF'
 [
@@ -290,7 +288,6 @@ if [[ "${REGICIDE_SKIP_COSMIC:-0}" != "1" ]]; then
   "com.system76.CosmicFiles",
   "com.system76.CosmicEdit",
   "com.system76.CosmicTerminal",
-  "com.rioterm.Rio",
   "com.system76.CosmicSettings"
 ]
 FAVEOF
@@ -386,10 +383,6 @@ cp /boot/config* /boot/config 2>/dev/null || true
 flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo || true
 # COSMIC applets such as Minimon are published in the cosmic Flatpak repo.
 flatpak remote-add --if-not-exists cosmic https://apt.pop-os.org/cosmic/cosmic.flatpakrepo || true
-# Keep the terminal available out-of-the-box. Defer larger applications
-# because Flatpak downloads dominate finalization on a cold build.
-flatpak install --noninteractive flathub com.rioterm.Rio || true
-
 # Defer heavy Flatpak apps to a first-boot service, matching the Arch
 # variant. Set REGICIDE_DEFER_FLATPAKS=0 to install them at build time.
 if [[ "${REGICIDE_DEFER_FLATPAKS:-1}" == "1" ]]; then
@@ -441,40 +434,6 @@ else
     done
 fi
 
-# Rio (com.rioterm.Rio) fails to start under COSMIC when launched from the
-# app grid because it cannot determine a controlling TTY, and Flatpak
-# strips WAYLAND_DISPLAY from the launcher environment. Export it
-# explicitly and use the `script` utility inside the sandbox to allocate
-# a PTY, same as the Arch variant.
-mkdir -p /var/lib/flatpak/overrides
-cat > /var/lib/flatpak/overrides/com.rioterm.Rio <<'OVERRIDEEOF'
-[Environment]
-WAYLAND_DISPLAY=wayland-1
-XDG_RUNTIME_DIR=/run/user/1000
-DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
-OVERRIDEEOF
-
-cat > /usr/share/applications/com.rioterm.Rio.desktop <<'DESKTOPEOF'
-[Desktop Entry]
-Version=1.0
-Type=Application
-Name=Rio
-GenericName=Terminal
-Comment=A hardware-accelerated GPU terminal emulator powered by WebGPU
-Exec=env WAYLAND_DISPLAY=wayland-1 flatpak run --command=script com.rioterm.Rio -q -c rio /dev/null
-Icon=com.rioterm.Rio
-Terminal=false
-Categories=System;TerminalEmulator;
-StartupWMClass=Rio
-Actions=New;
-X-Flatpak=com.rioterm.Rio
-
-[Desktop Action New]
-Name=New Terminal
-Exec=env WAYLAND_DISPLAY=wayland-1 flatpak run --command=script com.rioterm.Rio -q -c rio /dev/null
-DESKTOPEOF
-install -Dm644 /usr/share/applications/com.rioterm.Rio.desktop \
-    /var/lib/flatpak/exports/share/applications/com.rioterm.Rio.desktop || true
 update-desktop-database /usr/share/applications || true
 update-desktop-database /var/lib/flatpak/exports/share/applications || true
 
