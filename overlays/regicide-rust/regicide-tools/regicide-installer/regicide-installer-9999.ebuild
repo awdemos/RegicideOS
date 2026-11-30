@@ -54,10 +54,8 @@ src_test() {
 }
 
 src_install() {
-	# The installer crate is a workspace member; Cargo places the release
-	# binary in the workspace root's target directory, not in
-	# installer/target/release/.
-	local installer_bin="${S}/target/release/installer"
+	# The workspace Cargo configuration selects .cargo-targets/target.
+	local installer_bin="${S}/.cargo-targets/target/release/installer"
 	[[ -f "${installer_bin}" ]] || die "installer binary not found at ${installer_bin}"
 	newbin "${installer_bin}" regicide-installer
 
