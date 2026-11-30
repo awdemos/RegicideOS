@@ -198,6 +198,11 @@ def test_regicide_installer_uses_configured_cargo_target_directory():
     assert 'local installer_bin="${S}/.cargo-targets/target/release/installer"' in ebuild
 
 
+def test_native_catalyst_glob_matches_generated_stage4_name():
+    build = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    assert '"${CATALYST_TMP}/builds/default/"stage4-amd64-cosmic-systemd*.tar.xz' in build
+
+
 def _load_dagger_pipeline():
     spec = importlib.util.spec_from_file_location(
         "dagger_pipeline_speed", ROOT / "build-system" / "dagger_pipeline.py"
