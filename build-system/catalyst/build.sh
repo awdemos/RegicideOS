@@ -99,6 +99,12 @@ mkdir -p "${CATALYST_TMP}/config/stages/package.mask"
 ) > "${CATALYST_TMP}/config/stages/package.mask/cosmic-overlay-live"
 chmod -R a+rX "${CATALYST_TMP}/config/stages"
 
+NATIVE_ROOT_OVERLAY="${CATALYST_TMP}/native-root-overlay"
+rm -rf "${NATIVE_ROOT_OVERLAY}"
+mkdir -p "${NATIVE_ROOT_OVERLAY}"
+"${CATALYST_DIR}/stage-update-sources.sh" "${NATIVE_ROOT_OVERLAY}"
+chmod -R a+rX "${NATIVE_ROOT_OVERLAY}"
+
 if [[ -f /tmp/snapshot_hash ]]; then
     SNAPSHOT_HASH=$(cat /tmp/snapshot_hash)
 else
@@ -106,6 +112,7 @@ else
 fi
 sed -e "s|\[CATALYST_DIR\]|${CATALYST_DIR}/|g" \
     -e "s|\[SNAPSHOT_HASH\]|${SNAPSHOT_HASH}|g" \
+    -e "s|\[NATIVE_ROOT_OVERLAY\]|${NATIVE_ROOT_OVERLAY}|g" \
     "${SPEC}" > "${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 
 SNAPSHOT="${CATALYST_TMP}/snapshots/gentoo-${SNAPSHOT_HASH}.sqfs"

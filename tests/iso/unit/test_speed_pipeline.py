@@ -102,10 +102,15 @@ def test_cache_import_rejects_unsafe_archive_before_dagger(tmp_path):
 
 
 STAGES = ROOT / "build-system" / "catalyst" / "stages"
+FINALIZER = ROOT / "build-system" / "catalyst" / "stage4-systemd-cosmic.sh"
 
 
 def _stage(name: str) -> str:
     return (STAGES / name).read_text()
+
+
+def _finalizer() -> str:
+    return FINALIZER.read_text()
 
 
 @pytest.mark.parametrize(
@@ -151,10 +156,43 @@ def test_stage_tarball_uses_parallel_level_one_xz():
 
 
 def test_stage_defers_opencode_and_chromium_but_not_rio():
-    finalize = _stage("stage6-finalize.sh")
+    finalize = _finalizer()
     assert "flatpak install --noninteractive flathub com.rioterm.Rio || true" in finalize
     assert finalize.count("ai.opencode.opencode") == 2
     assert finalize.count("io.github.ungoogled_software.ungoogled_chromium") == 2
+
+
+def test_stage6_and_native_catalyst_share_rootfs_finalization():
+    finalize = _stage("stage6-finalize.sh")
+    native = _finalizer()
+    assert 'run_in_chroot bash < "${CATALYST_DIR}/stage4-systemd-cosmic.sh"' in finalize
+    assert "passwd -d root" in native
+    assert 'echo "root:regicide" | chpasswd' not in native
+    assert "useradd -m -G users,wheel,audio,video,input -s /bin/bash regicide" in native
+    assert "/etc/sudoers.d/10-regicide-wheel" in native
+    assert "/usr/lib/regicide/regicide-ssh-keygen" in native
+    assert "systemctl enable sshd.socket" in native
+    assert "^UseDNS no" in native
+    assert "sed -i 's/resolve \\[!UNAVAIL=return\\] files myhostname dns/resolve files myhostname dns/'" in native
+    assert "chmod u+s /usr/libexec/dbus-daemon-launch-helper" in native
+
+
+def test_native_catalyst_stages_update_and_homepage_sources():
+    build = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
+    spec = (ROOT / "build-system" / "catalyst" / "stage4-systemd-cosmic.spec").read_text()
+    finalize = _stage("stage6-finalize.sh")
+    assert '"${CATALYST_DIR}/stage-update-sources.sh" "${NATIVE_ROOT_OVERLAY}"' in build
+    assert '"${CATALYST_DIR}/stage-update-sources.sh" "${ROOTFS}"' in finalize
+    assert "[NATIVE_ROOT_OVERLAY]" in spec
+
+
+def test_native_catalyst_preserves_canonical_boot_files():
+    spec = (ROOT / "build-system" / "catalyst" / "stage4-systemd-cosmic.spec").read_text()
+    rm_block = ""
+    if "stage4/rm:" in spec:
+        rm_block = spec.split("stage4/rm:", 1)[1].split("stage4/root_overlay:", 1)[0]
+    for pattern in ("/boot/vmlinuz", "/boot/initramfs", "/boot/config", "/boot/System.map"):
+        assert pattern not in rm_block
 
 
 def test_stage_optional_btrfs_assistant_remains_independent():
