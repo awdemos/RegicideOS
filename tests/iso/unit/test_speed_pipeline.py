@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import inspect
 import io
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -193,6 +194,29 @@ def test_native_catalyst_preserves_canonical_boot_files():
         rm_block = spec.split("stage4/rm:", 1)[1].split("stage4/root_overlay:", 1)[0]
     for pattern in ("/boot/vmlinuz", "/boot/initramfs", "/boot/config", "/boot/System.map"):
         assert pattern not in rm_block
+
+
+def test_finalizer_kernel_lookup_accepts_kernel_only_naming(tmp_path):
+    boot = tmp_path / "boot"
+    boot.mkdir()
+    (boot / "kernel-6.18.65-gentoo-dist-bin").write_bytes(b"kernel")
+    (boot / "initramfs-6.18.65-gentoo-dist-bin.img").write_bytes(b"initramfs")
+    finalizer = _finalizer()
+    start = finalizer.index("rm -f /boot/*.old")
+    end = finalizer.index("\nflatpak remote-add", start)
+    boot_finalization = finalizer[start:end].replace("/boot", str(boot))
+
+    result = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail\n{boot_finalization}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (boot / "vmlinuz").is_symlink()
+    assert (boot / "vmlinuz").resolve() == boot / "kernel-6.18.65-gentoo-dist-bin"
+    assert (boot / "initramfs.img").read_bytes() == b"initramfs"
 
 
 def test_stage_optional_btrfs_assistant_remains_independent():
