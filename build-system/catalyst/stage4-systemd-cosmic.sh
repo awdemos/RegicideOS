@@ -486,6 +486,7 @@ if [[ -d "${REGICIDE_UPDATE_SRC}/src/regicide_update" ]]; then
     PY_SITE="$(python3 -c 'import site, sys; print(site.getsitepackages()[0])')"
     install -d "${PY_SITE}"
     cp -a "${REGICIDE_UPDATE_SRC}/src/regicide_update" "${PY_SITE}/regicide_update"
+    chown -R root:root "${PY_SITE}/regicide_update"
     # The staged source can carry restrictive (0700) permissions; the
     # package must be traversable/readable by all users.
     chmod 0755 "${PY_SITE}/regicide_update"

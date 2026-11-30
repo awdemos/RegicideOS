@@ -135,6 +135,8 @@ async def build_cosmic(
         ".",
         include=[
             "build-system/catalyst/stages/**",
+            "build-system/catalyst/stage4-systemd-cosmic.sh",
+            "build-system/catalyst/stage-update-sources.sh",
             "build-system/catalyst/seed-overlays.sh",
             "build-system/catalyst/overlay/**",
             "build-system/catalyst/cosmic-overlay/**",
@@ -296,6 +298,14 @@ async def build_cosmic(
             # keys for stages 1-5 stay stable.
             build = (
                 build
+                .with_mounted_file(
+                    f"{catalyst_path}/stage4-systemd-cosmic.sh",
+                    src.file("build-system/catalyst/stage4-systemd-cosmic.sh"),
+                )
+                .with_mounted_file(
+                    f"{catalyst_path}/stage-update-sources.sh",
+                    src.file("build-system/catalyst/stage-update-sources.sh"),
+                )
                 .with_directory(f"{repo_path}/src", src.directory("src"))
                 .with_mounted_file(f"{repo_path}/pyproject.toml", src.file("pyproject.toml"))
                 .with_mounted_file(
