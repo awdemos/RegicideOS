@@ -156,9 +156,9 @@ def test_stage_tarball_uses_parallel_level_one_xz():
     assert 'XZ_OPT="-T${BUILD_JOBS} -1" tar -C "${ROOTFS}" -cpJf' in finalize
 
 
-def test_stage_defers_opencode_and_chromium_but_not_rio():
+def test_stage_defers_opencode_and_chromium():
     finalize = _finalizer()
-    assert "flatpak install --noninteractive flathub com.rioterm.Rio || true" in finalize
+    assert "com.rioterm.Rio" not in finalize
     assert finalize.count("ai.opencode.opencode") == 2
     assert finalize.count("io.github.ungoogled_software.ungoogled_chromium") == 2
 

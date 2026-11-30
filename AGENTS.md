@@ -81,7 +81,7 @@ sudo btrmind --config /etc/btrmind/config.toml cleanup
 - The Dagger pipeline runs `stage7-check.sh` after stage6 to extract stage4 once, generate the SBOM, and verify the user model, COSMIC presence, and package set. Standalone `stage7-sbom.sh` and `stage7-verify.sh` entry points remain available.
 - Builds consume previously built Gentoo binary packages via `--usepkg` (set in `stage2-sync.sh`'s generated `make.conf`); in Dagger the chroot PKGDIR is the `regicide-binpkgs-v5` cache volume (`REGICIDE_BINPKGS_DIR`). Portable `output/regicide-binpkgs-<arch>.tar` archives populate an empty cache volume and are refreshed when package metadata changes. Set `REGICIDE_USE_BINPKGS=0` to force full source builds.
 - Builds default to xz level 1 and SquashFS zstd level 1 with `nproc - 1` workers (minimum 1), plus up to four concurrent chunk exports. `REGICIDE_BUILD_JOBS` and `REGICIDE_EXPORT_JOBS` override those counts. Fresh Dagger rootfs trees feed SquashFS directly, while `--from-tarball` retains the extraction fallback. Metrics are written to `output/regicide-build-metrics.json`.
-- Heavy Flatpak apps, including OpenCode and ungoogled-chromium, install on first boot via `regicide-deferred-flatpaks.service` (set `REGICIDE_DEFER_FLATPAKS=0` to bake them in). Rio remains pre-installed. When run unprivileged, the SquashFS is built inside the Dagger engine (`build_iso`) instead of host sudo.
+- Heavy Flatpak apps, including OpenCode and ungoogled-chromium, install on first boot via `regicide-deferred-flatpaks.service` (set `REGICIDE_DEFER_FLATPAKS=0` to bake them in). Rio is not pre-installed. When run unprivileged, the SquashFS is built inside the Dagger engine (`build_iso`) instead of host sudo.
 
 ---
 

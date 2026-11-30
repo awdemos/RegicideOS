@@ -341,7 +341,7 @@ The output filenames still contain `systemd-cosmic` for historical consistency, 
 
 Skip COSMIC and do not enable any display manager. `systemd` automatically starts a virtual console getty, and `sshd.socket` is already enabled in stage6, so the system is manageable over serial or SSH. If you boot a VM with `-nographic`, the serial console will present a `login:` prompt.
 
-> **Note:** Some first-boot Flatpaks and Rio terminal overrides are still installed even when COSMIC is skipped. To avoid them, set `REGICIDE_DEFER_FLATPAKS=0` and adjust stage6 or remove the relevant Flatpak install lines before building.
+> **Note:** Some first-boot Flatpaks are still installed even when COSMIC is skipped. To avoid them, set `REGICIDE_DEFER_FLATPAKS=0` and adjust stage6 or remove the relevant Flatpak install lines before building.
 
 ### 3.3 Installation Process
 
@@ -384,7 +384,6 @@ The RegicideOS installer performs these steps:
    - Root password is intentionally unset; set it after first login with `sudo passwd root`
 
 8. **Application Installation**
-   - Pre-installed Flatpak: Rio terminal
    - Deferred first-boot Flatpaks (`regicide-deferred-flatpaks.service`): ProtonVPN, OpenCode, ungoogled-chromium, BoxBuddy, SoundRecorder, virt-manager
    - btrfs-assistant for graphical Btrfs snapshot management
    - Distrobox containers for isolated workspaces
@@ -1664,7 +1663,7 @@ The Dagger pipeline (`build-system/dagger_pipeline.py`) runs these stages. Each 
 - Automatic rollback on failed transactions via `regicide-rollback-apply.service`
 - btrfs-assistant GUI for snapshot management
 - ARM64 (aarch64) pipeline support: `--arch arm64` Dagger builds + AAVMF-based QCOW2 builder
-- Pre-installed Rio + deferred first-boot set; OpenCode and ungoogled-chromium later joined the deferred set for speed-first builds
+- Deferred first-boot set (OpenCode, ungoogled-chromium, protonvpn, BoxBuddy, SoundRecorder, virt-manager); Rio was removed as known-broken under COSMIC
 
 **Changed:**
 - `/etc` and `/var` are now real Btrfs subvolumes on OVERLAY (replacing overlayfs in VM images — fixes EXDEV early-boot failures)
