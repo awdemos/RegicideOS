@@ -162,6 +162,18 @@ def test_stage_optional_btrfs_assistant_remains_independent():
     assert "if run_in_chroot emerge -q sys-fs/btrfs-assistant; then" in regicide
 
 
+def test_cosmic_live_fetches_cargo_from_source_directory():
+    eclass = (
+        ROOT
+        / "build-system"
+        / "catalyst"
+        / "cosmic-overlay"
+        / "eclass"
+        / "cosmic-live.eclass"
+    ).read_text()
+    assert 'git-r3_src_unpack\n\tcd "${S}" || die\n\tcargo_live_src_unpack' in eclass
+
+
 def _load_dagger_pipeline():
     spec = importlib.util.spec_from_file_location(
         "dagger_pipeline_speed", ROOT / "build-system" / "dagger_pipeline.py"
