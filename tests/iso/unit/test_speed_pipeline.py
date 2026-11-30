@@ -186,6 +186,18 @@ def test_regicide_installer_fetches_cargo_from_source_directory():
     assert 'git-r3_src_unpack\n\tcd "${S}" || die\n\tcargo_live_src_unpack' in ebuild
 
 
+def test_regicide_installer_uses_configured_cargo_target_directory():
+    ebuild = (
+        ROOT
+        / "overlays"
+        / "regicide-rust"
+        / "regicide-tools"
+        / "regicide-installer"
+        / "regicide-installer-9999.ebuild"
+    ).read_text()
+    assert 'local installer_bin="${S}/.cargo-targets/target/release/installer"' in ebuild
+
+
 def _load_dagger_pipeline():
     spec = importlib.util.spec_from_file_location(
         "dagger_pipeline_speed", ROOT / "build-system" / "dagger_pipeline.py"
