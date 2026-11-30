@@ -346,6 +346,20 @@ def test_dagger_source_is_allowlisted_and_cache_is_wired():
     assert "BuildMetrics" in main_source
 
 
+def test_dagger_stage6_mounts_shared_finalization_scripts():
+    pipeline = _load_dagger_pipeline()
+    source = inspect.getsource(pipeline.build_cosmic)
+    for filename in ("stage4-systemd-cosmic.sh", "stage-update-sources.sh"):
+        path = f"build-system/catalyst/{filename}"
+        assert source.count(f'"{path}"') >= 2
+        assert f'f"{{catalyst_path}}/{filename}"' in source
+
+
+def test_finalizer_installs_update_tools_as_root():
+    finalizer = _finalizer()
+    assert 'chown -R root:root "${PY_SITE}/regicide_update"' in finalizer
+
+
 def test_verify_wrapper_shares_one_extraction():
     wrapper = _stage("stage7-check.sh")
     assert wrapper.count("tar -C \"${ROOTS_DIR}\" -xpJf") == 1
