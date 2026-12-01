@@ -119,4 +119,4 @@ stage4/packages:
  	regicide-tools/regicide-installer
 stage4/empty: /var/tmp /var/cache /tmp
 stage4/root_overlay: [CATALYST_DIR]overlay [CATALYST_DIR]cosmic-overlay [NATIVE_ROOT_OVERLAY]
-stage4/fsscript: [CATALYST_DIR]stage4-systemd-cosmic.sh
+|||||||

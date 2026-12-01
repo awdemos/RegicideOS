@@ -1306,7 +1306,3 @@ async def main() -> None:
             metrics.record_artifact("qcow2_vm_test", qcow2_path)
         metrics.write()
         print(f"Build metrics: {out_dir / 'regicide-build-metrics.json'}")
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
