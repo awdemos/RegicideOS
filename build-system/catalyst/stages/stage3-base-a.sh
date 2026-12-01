@@ -35,7 +35,3 @@ for pkg in "${PACKAGES[@]}"; do
     log_status "package" "${pkg}"
 done
 run_in_chroot emerge -q "${PACKAGES[@]}"
-
-clean_rootfs_transient
-log_status "complete" "base foundation packages installed"
-echo "Stage 3a complete."
