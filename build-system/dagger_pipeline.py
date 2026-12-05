@@ -176,8 +176,12 @@ async def build_cosmic(
 
     # Prepare the build tooling.
     with_portage = base.with_exec(["emerge-webrsync"])
-    with_tools = with_portage.with_exec(
-        ["emerge", "-qv", "sys-apps/bubblewrap", "dev-vcs/git", "app-arch/tar", "net-misc/curl", "sys-fs/squashfs-tools"]
+    with_tools = (
+        with_portage
+        .with_new_file("/etc/portage/package.use/zz-tooling-zstd", "sys-fs/squashfs-tools zstd\n")
+        .with_exec(
+            ["emerge", "-qv", "sys-apps/bubblewrap", "dev-vcs/git", "app-arch/tar", "net-misc/curl", "sys-fs/squashfs-tools"]
+        )
     )
 
     # Mount only the files each stage needs, and mount them just before the
@@ -384,7 +388,7 @@ async def build_iso(
     return (
         client.container()
         .from_("alpine:latest")
-        .with_exec(["apk", "add", "squashfs-tools", "tar", "xz"])
+        .with_exec(["apk", "add", "squashfs-tools", "tar", "xz", "zstd"])
         .with_file("/var/tmp/stage4.tar.xz", tarball)
         .with_exec(["mkdir", "-p", "/var/tmp/rootfs"])
         .with_exec([
@@ -1306,3 +1310,7 @@ async def main() -> None:
             metrics.record_artifact("qcow2_vm_test", qcow2_path)
         metrics.write()
         print(f"Build metrics: {out_dir / 'regicide-build-metrics.json'}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
