@@ -59,8 +59,15 @@ echo "${FORGE_SHA256}  ${ARCHIVE}" | sha256sum -c - || {
     exit 1
 }
 
+# Refuse archive entries that would escape FORGE_HOME (path traversal /
+# absolute paths) even though the archive is SHA-256-pinned.
+if tar -tzf "${ARCHIVE}" | grep -E "(^\.?/|(^|/)\.\.(/|$)|^\./\.\.)"; then
+    echo "ERROR: tarball contains suspicious paths - refusing to extract" >&2
+    exit 1
+fi
+
 rm -rf "${FORGE_HOME}/backend" "${FORGE_HOME}/bin" "${FORGE_HOME}/manifest.json"
-tar -xzf "${ARCHIVE}" -C "${FORGE_HOME}" --strip-components=1
+tar -xzf "${ARCHIVE}" -C "${FORGE_HOME}" --strip-components=1 --no-same-owner
 rm -rf "${FORGE_HOME}/tmp"
 
 chmod 755 "${FORGE_HOME}/bin/forge"
