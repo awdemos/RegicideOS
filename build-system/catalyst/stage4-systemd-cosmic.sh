@@ -52,7 +52,10 @@ chown root:root /etc/sudoers
 # Create the default interactive user. Doing this during finalization bakes
 # /home/regicide into the tarball/SquashFS so greeter login works.
 useradd -m -G users,wheel,audio,video,input -s /bin/bash regicide || true
-echo "regicide:regicide" | chpasswd
+# Fail closed: no password baked into the image. First login prompts for a
+# new password (sudo is already configured to manage it); root likewise
+# stays password-less. Never ship a guessable credential in the artifact.
+passwd -d regicide
 # Group parity with the Arch variant (storage, network, flatpak). Only
 # join groups that exist in the image so useradd cannot silently fail.
 for grp in storage network flatpak; do

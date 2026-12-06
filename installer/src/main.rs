@@ -382,26 +382,26 @@ fn execute_safe_command(program: &str, args: &[&str]) -> Result<String> {
 fn execute_safe_shell_command(shell_cmd: &str) -> Result<String> {
     // Allow only specific, safe shell patterns
     let allowed_patterns = [
-        r"umount -ql [^[:space:]]+\?\* 2>/dev/null \|\| true",
-        r"umount -ql /dev/[^[:space:]]+\?\* 2>/dev/null \|\| true",
-        r"umount -R [^[:space:]]+ 2>/dev/null",
-        r"umount [^[:space:]]+ 2>/dev/null",
-        r"mount --rbind /dev /mnt/root/dev",
-        r"mount --rbind /sys /mnt/root/sys",
-        r"mount --bind /run /mnt/root/run",
-        r"mount --make-slave /mnt/root/run",
-        r"cat <<EOF \| sfdisk -q --wipe always --force [^[:space:]]+",
-        r"chroot /mnt/root /bin/bash <<'EOT'[\s\S]*EOT$",
-        r"mount -t overlay overlay -o [^[:space:]]+ [^[:space:]]+",
-        r"lsblk -ln -o NAME [^[:space:]]+",
-        r"lsblk -fn -o NAME,LABEL",
-        r"blkid -L [^[:space:]]+",
-        r"vgs \| awk '\{ print \$1 \}' \| grep -vw VG",
-        r"cryptsetup close [^[:space:]]+ 2>/dev/null",
-        r"partprobe [^[:space:]]+",
-        r"sfdisk -R [^[:space:]]+",
-        r"hdparm -z [^[:space:]]+",
-        r"blockdev --rereadpt [^[:space:]]+",
+        r"^umount -ql [^[:space:]]+\?\* 2>/dev/null \|\| true$",
+        r"^umount -ql /dev/[^[:space:]]+\?\* 2>/dev/null \|\| true$",
+        r"^umount -R [^[:space:]]+ 2>/dev/null$",
+        r"^umount [^[:space:]]+ 2>/dev/null$",
+        r"^mount --rbind /dev /mnt/root/dev$",
+        r"^mount --rbind /sys /mnt/root/sys$",
+        r"^mount --bind /run /mnt/root/run$",
+        r"^mount --make-slave /mnt/root/run$",
+        r"^cat <<EOF \| sfdisk -q --wipe always --force [^[:space:]]+$",
+        r"^chroot /mnt/root /bin/bash <<'EOT'[\s\S]*EOT$",
+        r"^mount -t overlay overlay -o [^[:space:]]+ [^[:space:]]+$",
+        r"^lsblk -ln -o NAME [^[:space:]]+$",
+        r"^lsblk -fn -o NAME,LABEL$",
+        r"^blkid -L [^[:space:]]+$",
+        r"^vgs \| awk '\{ print \$1 \}' \| grep -vw VG$",
+        r"^cryptsetup close [^[:space:]]+ 2>/dev/null$",
+        r"^partprobe [^[:space:]]+$",
+        r"^sfdisk -R [^[:space:]]+$",
+        r"^hdparm -z [^[:space:]]+$",
+        r"^blockdev --rereadpt [^[:space:]]+$",
     ];
 
     for pattern in &allowed_patterns {
@@ -437,7 +437,7 @@ fn is_safe_shell_command(cmd: &str) -> bool {
     // First check for specific allowed patterns that might contain "dangerous" characters
     let allowed_special_patterns = [
         r"^cat <<EOF \| sfdisk -q --wipe always --force [^[:space:]]+[\s\S]*EOF$",
-        r"vgs \| awk '\{ print \$1 \}' \| grep -vw VG$",
+        r"^vgs \| awk '\{ print \$1 \}' \| grep -vw VG$",
     ];
 
     for pattern in &allowed_special_patterns {
