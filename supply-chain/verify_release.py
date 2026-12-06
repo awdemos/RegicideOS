@@ -34,10 +34,12 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def check_artifact(image: Path, expected_sha: str | None) -> str:
+def check_artifact(image: Path, expected_sha: str | None, skip: bool = False) -> str:
     if not image.is_file():
         raise VerifierError(f"artifact missing: {image}")
     digest = sha256_file(image)
+    if skip:
+        return digest
     if expected_sha is None:
         raise VerifierError("no expected digest provided (pass --sha256 or .sha256 file)")
     expected = expected_sha.strip().split()[0].lower() if expected_sha.strip() else ""
@@ -49,6 +51,9 @@ def check_artifact(image: Path, expected_sha: str | None) -> str:
 
 
 def read_expected_sha(args) -> str | None:
+    if getattr(args, "skip_digest", False):
+        return None
+
     if args.sha256:
         return args.sha256
     if args.sha256_file:
@@ -84,8 +89,21 @@ def check_provenance(stmt_path: Path, artifact_digest: str) -> dict:
         raise VerifierError("provenance predicate missing or not an object")
     if not pred.get("buildType"):
         raise VerifierError("predicate missing buildType")
-    if not isinstance(pred.get("materials"), list) or not pred.get("materials"):
+    builder = pred.get("builder")
+    if not isinstance(builder, dict) or not str(builder.get("id") or "").strip():
+        raise VerifierError("predicate missing builder.id")
+    materials = pred.get("materials")
+    if not isinstance(materials, list) or not materials:
         raise VerifierError("predicate missing materials")
+    subject_digests = set(d.lower() for d in digests if d)
+    for i, m in enumerate(materials):
+        if not isinstance(m, dict):
+            raise VerifierError(f"materials[{i}] not an object")
+        md = m.get("digest")
+        if isinstance(md, dict):
+            mh = str(md.get("sha256") or "").strip().lower()
+            if mh and mh not in subject_digests:
+                raise VerifierError(f"materials[{i}] digest does not match any subject digest")
     return stmt
 
 
@@ -135,7 +153,7 @@ def check_signature(image: Path, pubkey: Path | None) -> None:
 
 def run(args) -> None:
     expected = read_expected_sha(args)
-    digest = check_artifact(Path(args.image), expected)
+    digest = check_artifact(Path(args.image), expected, skip=getattr(args, "skip_digest", False))
     check_provenance(Path(args.provenance), digest)
     check_cyclonedx(Path(args.sbom))
     pubkey = Path(args.pubkey) if args.pubkey else None
@@ -151,6 +169,8 @@ def main(argv=None) -> int:
     ap.add_argument("--provenance", required=True)
     ap.add_argument("--sbom", required=True)
     ap.add_argument("--pubkey", default=None)
+    ap.add_argument("--skip-digest", action="store_true",
+                    help="Skip the artifact digest comparison (used when no external pin is available; SBOM/provenance still verified).")
     args = ap.parse_args(argv)
     try:
         run(args)

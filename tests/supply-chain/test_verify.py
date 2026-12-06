@@ -50,7 +50,7 @@ def test_never_succeeds_open_on_garbage(tmp_path, data, fuzz, mode):
             "_type": "https://in-toto.io/Statement/v0.2",
             "subject": [{"name": "image.img", "digest": {"sha256": digest}}],
             "predicateType": "https://slsa.dev/provenance/v1",
-            "predicate": {"buildType": "x", "materials": [{"digest": {"sha256": digest}}]},
+            "predicate": {"buildType": "x", "builder": {"id": "regicide-dagger-pipeline"}, "materials": [{"digest": {"sha256": digest}}]},
         }))
         sbom.write_text(json.dumps({
             "bomFormat": "CycloneDX", "specVersion": "1.5",
@@ -77,7 +77,7 @@ def test_never_succeeds_open_on_garbage(tmp_path, data, fuzz, mode):
             "_type": "https://in-toto.io/Statement/v0.2",
             "subject": [{"name": "image.img", "digest": {"sha256": digest}}],
             "predicateType": "https://slsa.dev/provenance/v1",
-            "predicate": {"buildType": "x", "materials": [{"digest": {"sha256": digest}}]},
+            "predicate": {"buildType": "x", "builder": {"id": "regicide-dagger-pipeline"}, "materials": [{"digest": {"sha256": digest}}]},
         }))
         sbom.write_text(fuzz)
         result = run_verify([
@@ -110,7 +110,7 @@ def test_garbage_sbom_rejected(tmp_path, fuzz_name, missing_version):
         "_type": "https://in-toto.io/Statement/v0.2",
         "subject": [{"name": "image.img", "digest": {"sha256": digest}}],
         "predicateType": "https://slsa.dev/provenance/v1",
-        "predicate": {"buildType": "x", "materials": [{"digest": {"sha256": digest}}]},
+        "predicate": {"buildType": "x", "builder": {"id": "regicide-dagger-pipeline"}, "materials": [{"digest": {"sha256": digest}}]},
     }))
     result = run_verify([
         "--image", str(art), "--sha256", digest,
@@ -142,6 +142,7 @@ def test_valid_bundle_passes(tmp_path):
         "predicateType": "https://slsa.dev/provenance/v1",
         "predicate": {
             "buildType": "https://regicideos.dev/build-type/catalyst-stage4/v1",
+            "builder": {"id": "regicide-dagger-pipeline"},
             "materials": [{"uri": "sha256-file:///image.img", "digest": {"sha256": digest}}],
         },
     }))
