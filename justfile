@@ -72,3 +72,24 @@ fix-dagger-dns:
 # Full CI check (build, test, lint)
 ci: lint test build
 	@echo "✓ All CI checks passed"
+
+# Supply-chain release engine: CycloneDX 1.5 SBOM from a stage4 rootfs
+supply-chain-sbom target-rootfs="build-system/catalyst/tmp/rootfs":
+    python3 supply-chain/cyclonedx.py --pkgdb {{target-rootfs}}/var/db/pkg \
+        --name RegicideOS --version 0.0.2 --output {{target-rootfs}}/sbom.cyclonedx.json
+
+# Supply-chain release engine: provenance (in-toto/SLSA v1-style)
+supply-chain-provenance image="build-system/catalyst/output/regicide-cosmic.img":
+    python3 supply-chain/provenance.py --image {{image}} --arch amd64 \
+        --output {{image}}.provenance.json
+
+# Supply-chain release engine: offline fail-closed verification
+supply-chain-verify image="build-system/catalyst/output/regicide-cosmic.img" sha256-file="regicide-cosmic.img.sha256":
+    python3 supply-chain/verify_release.py --image {{image}} \
+        --provenance {{image}}.provenance.json \
+        --sbom {{image}}.sbom.cyclonedx.json \
+        --sha256-file {{sha256-file}}
+
+# Property-based + unit tests for the release engine
+supply-chain-test:
+    uv run --extra dev python -m pytest tests/supply-chain -q
