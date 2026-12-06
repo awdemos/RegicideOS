@@ -38,7 +38,6 @@
 - app-misc/regicide-ai-tools/regicide-ai-tools-1.0.0.ebuild
 
 ### Configuration Files
-- dev-rust/rust/files/toolchain.toml
 - sets/regicide-rust-ai
 
 ### Documentation

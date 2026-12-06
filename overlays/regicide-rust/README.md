@@ -56,7 +56,7 @@ rustup install stable
 #### RegicideOS Enhanced Rust
 ```bash
 # Install Rust with embedded targets
-echo "dev-lang/rust embedded_targets" >> /etc/portage/package.use/rust
+echo "dev-lang/rust" >> /etc/portage/package.use/rust
 emerge dev-lang/rust
 
 # Verify embedded targets
@@ -83,7 +83,7 @@ systemctl start btrmind
 
 ### Package Categories
 
-#### dev-rust/*
+#### dev-lang/rust
 Rust toolchain packages:
 - `rust` - Latest stable Rust
 - `rust-nightly` - Nightly Rust toolchain
