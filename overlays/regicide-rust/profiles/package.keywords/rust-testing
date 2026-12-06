@@ -2,8 +2,8 @@
 # Enable testing versions for rapid development
 
 # Core Rust toolchain
-=dev-lang/rust-1.75.0-r1 ~amd64 ~arm64
-=dev-util/rust-analyzer-1.75.0 ~amd64 ~arm64
+dev-lang/rust ~amd64 ~arm64
+dev-util/rust-analyzer ~amd64 ~arm64
 
 # RegicideOS AI tools
 =app-misc/regicide-ai-tools-0.1.0 ~amd64 ~arm64

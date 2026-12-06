@@ -28,7 +28,7 @@ KEYWORDS="~amd64"
 IUSE="+cuda +metal +opencl +vulkan"
 
 DEPEND="
-	>=dev-lang/rust-1.75
+	>=dev-lang/rust-1.96
 	cuda? ( dev-util/nvidia-cuda-toolkit )
 	metal? ( virtual/apple-sdk-framework-metal )
 	opencl? ( virtual/opencl )

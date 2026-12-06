@@ -70,7 +70,6 @@ info "Testing overlay structure..."
 
 test_file_exists "$OVERLAY_DIR/metadata/layout.conf"
 test_file_exists "$OVERLAY_DIR/profiles/repo_name"
-test_directory_exists "$OVERLAY_DIR/dev-rust"
 test_directory_exists "$OVERLAY_DIR/sci-libs"
 test_directory_exists "$OVERLAY_DIR/sys-apps"
 test_directory_exists "$OVERLAY_DIR/app-misc"
@@ -79,10 +78,6 @@ test_directory_exists "$OVERLAY_DIR/sets"
 # Test 2: Package Structure
 info "Testing package structure..."
 
-test_directory_exists "$OVERLAY_DIR/dev-rust/rust"
-test_file_exists "$OVERLAY_DIR/dev-rust/rust/rust-1.80.0.ebuild"
-test_file_exists "$OVERLAY_DIR/dev-rust/rust/files/toolchain.toml"
-test_file_exists "$OVERLAY_DIR/dev-rust/rust/files/regicide-cross-compile"
 test_directory_exists "$OVERLAY_DIR/sci-libs/candle-rs"
 test_file_exists "$OVERLAY_DIR/sci-libs/candle-rs/candle-rs-0.6.0.ebuild"
 
@@ -99,17 +94,6 @@ if [[ $(cat "$OVERLAY_DIR/profiles/repo_name") == "regicide-rust" ]]; then
     success "Repository name matches in profiles"
 else
     error "Repository name mismatch in profiles"
-fi
-
-# Test toolchain configuration
-if command -v python3 >/dev/null 2>&1; then
-    if python3 -c "import toml; toml.load('$OVERLAY_DIR/dev-rust/rust/files/toolchain.toml')" 2>/dev/null; then
-        success "Toolchain configuration is valid TOML"
-    else
-        error "Toolchain configuration has invalid TOML"
-    fi
-else
-    warning "Python3 not available, skipping TOML validation"
 fi
 
 # Test 4: Ebuild Syntax (basic)
