@@ -149,6 +149,7 @@ run_in_chroot_chroot() {
         HOME=/root \
         TERM="${TERM:-xterm}" \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        REGICIDE_ARCH="${REGICIDE_ARCH}" \
         "$@" || ret=$?
 
     local i
