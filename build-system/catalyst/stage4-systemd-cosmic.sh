@@ -24,19 +24,24 @@ if [[ -x /usr/lib/systemd/systemd && ! -e /usr/bin/init ]]; then
 fi
 
 if command -v dracut &> /dev/null; then
-    # x11-drivers/nvidia-drivers is unconditionally in the stage4 package set,
+    # x11-drivers/nvidia-drivers is always in the stage4 package set on amd64,
     # so the proprietary modules are always present and are always baked into
-    # the initramfs. This ensures the live ISO and installed system can drive
-    # NVIDIA GPUs from early boot regardless of the build host's GPU.
+    # the initramfs. arm64 has no NVIDIA driver support; the baked initramfs
+    # there uses plain dracut.
     kver=$(ls /lib/modules/ | head -n1)
-    if [[ -d "/lib/modules/${kver}/video" ]] && \
-       find "/lib/modules/${kver}/video" -name 'nvidia*.ko*' -print -quit 2>/dev/null | grep -q .; then
-        echo "Including NVIDIA modules in initramfs for kernel ${kver}"
-        dracut --force --no-hostonly --kver "${kver}" \
-            --add-drivers "nvidia nvidia_modeset nvidia_uvm nvidia_drm"
+    if [[ "${REGICIDE_ARCH}" != "amd64" ]]; then
+        echo "Skipping NVIDIA modules for ${REGICIDE_ARCH} build"
+        dracut --force --no-hostonly --kver "${kver}"
     else
-        echo "ERROR: nvidia modules missing from /lib/modules for kernel ${kver}" >&2
-        exit 1
+        if [[ -d "/lib/modules/${kver}/video" ]] && \
+           find "/lib/modules/${kver}/video" -name 'nvidia*.ko*' -print -quit 2>/dev/null | grep -q .; then
+            echo "Including NVIDIA modules in initramfs for kernel ${kver}"
+            dracut --force --no-hostonly --kver "${kver}" \
+                --add-drivers "nvidia nvidia_modeset nvidia_uvm nvidia_drm"
+        else
+            echo "ERROR: nvidia modules missing from /lib/modules for kernel ${kver}" >&2
+            exit 1
+        fi
     fi
 fi
 
