@@ -24,9 +24,10 @@ if [[ -x /usr/lib/systemd/systemd && ! -e /usr/bin/init ]]; then
 fi
 
 if command -v dracut &> /dev/null; then
-    # Include proprietary NVIDIA modules in the initramfs if they were
-    # installed (e.g. for identical bare-metal hardware). This ensures the
-    # live ISO and installed system can drive NVIDIA GPUs from early boot.
+    # x11-drivers/nvidia-drivers is unconditionally in the stage4 package set,
+    # so the proprietary modules are always present and are always baked into
+    # the initramfs. This ensures the live ISO and installed system can drive
+    # NVIDIA GPUs from early boot regardless of the build host's GPU.
     kver=$(ls /lib/modules/ | head -n1)
     if [[ -d "/lib/modules/${kver}/video" ]] && \
        find "/lib/modules/${kver}/video" -name 'nvidia*.ko*' -print -quit 2>/dev/null | grep -q .; then
@@ -34,7 +35,8 @@ if command -v dracut &> /dev/null; then
         dracut --force --no-hostonly --kver "${kver}" \
             --add-drivers "nvidia nvidia_modeset nvidia_uvm nvidia_drm"
     else
-        dracut --force --no-hostonly --kver "${kver}"
+        echo "ERROR: nvidia modules missing from /lib/modules for kernel ${kver}" >&2
+        exit 1
     fi
 fi
 
