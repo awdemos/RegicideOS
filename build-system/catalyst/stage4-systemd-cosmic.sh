@@ -247,7 +247,7 @@ chmod u+s /usr/lib/polkit-1/polkit-agent-helper-1 2>/dev/null || true
 chmod u+s /sbin/unix_chkpwd /usr/sbin/unix_chkpwd 2>/dev/null || true
 
 rm -rf /opt
-mkdir /usr/opt
+mkdir -p /usr/opt
 ln -sf /usr/opt /
 
 # Recovery account snapshot, matching the Arch variant: account DB copy

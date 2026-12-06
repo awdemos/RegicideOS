@@ -1,5 +1,7 @@
 #!/bin/bash
 # Stage 3c: install Forge (third-party zero-LLVM rustc backend) into the rootfs.
+# (installs under /usr/opt/forge; the stage-6 finalizer replaces /opt with a
+#  symlink to /usr/opt)
 #
 # Pins a tag + SHA-256 fail-closed; no rustup side-load; no unpinned downloads.
 # The toolchain the plugin loads is the image's own rustc — if Forge cannot
@@ -42,7 +44,7 @@ fi
 
 FORGE_ARCHIVE="forge-${FORGE_TAG}-${FORGE_TARGET}.tar.gz"
 FORGE_URL="https://github.com/0xtlt/forge/releases/download/${FORGE_TAG}/${FORGE_ARCHIVE}"
-FORGE_HOME="${ROOTFS}/opt/forge"
+FORGE_HOME="${ROOTFS}/usr/opt/forge"
 
 log_status "start" "installing Forge ${FORGE_TAG}"
 
@@ -63,7 +65,7 @@ rm -rf "${FORGE_HOME}/tmp"
 
 chmod 755 "${FORGE_HOME}/bin/forge"
 mkdir -p "${ROOTFS}/usr/local/bin"
-ln -sf "${FORGE_HOME}/bin/forge" "${ROOTFS}/usr/local/bin/forge"
+ln -sf "/usr/opt/forge/bin/forge" "${ROOTFS}/usr/local/bin/forge"
 
 # Make cargo resolve to Forge: `forge <cargo-arg>` passes unknown args
 # through to cargo unchanged and wraps build/test/clippy/etc with the
@@ -76,10 +78,10 @@ cat > "${ROOTFS}/usr/local/bin/cargo" <<'EOF'
 #!/bin/sh
 # Forge cargo shim: `forge <any cargo command>` forwards unknown subcommands
 # to cargo and wraps build-ish subcommands with the Forge backend.
-exec /opt/forge/bin/forge "$@"
+exec /usr/opt/forge/bin/forge "$@"
 EOF
 chmod 755 "${ROOTFS}/usr/local/bin/cargo"
-echo "Installed cargo shim -> /opt/forge/bin/forge"
+echo "Installed cargo shim -> /usr/opt/forge/bin/forge"
 
 log_status "complete" "Forge ${FORGE_TAG} installed into ${FORGE_HOME}"
 echo "Stage 3c (Forge) complete."

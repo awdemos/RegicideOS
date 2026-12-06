@@ -16,9 +16,9 @@ EOF
 
 # Prefer Forge for compiling rust binaries when its backend loads into the
 # image's rustc.  Fail loudly or fall back clearly to stock cargo.
-if [[ -x "${ROOTFS}/opt/forge/bin/forge" ]]; then
+if [[ -x "${ROOTFS}/usr/opt/forge/bin/forge" ]]; then
     echo "Checking Forge backend against the image's rustc ..."
-    if run_in_chroot /opt/forge/bin/forge doctor; then
+    if run_in_chroot /usr/opt/forge/bin/forge doctor; then
         echo "Forge backend OK — cargo shim will use it"
     else
         echo "WARNING: Forge backend failed in-chroot; falling back to stock cargo" >&2
