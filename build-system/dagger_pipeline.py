@@ -1213,6 +1213,15 @@ async def main() -> None:
                 env=verify_env,
             )
 
+        print("Running supply-chain release engine (CycloneDX 1.5 + provenance + offline verify)...")
+        verify_env["REGICIDE_IMAGE"] = str(squashfs_path)
+        with metrics.stage("supply-chain"):
+            subprocess.run(
+                ["./build-system/catalyst/stages/stage7b-supply-chain.sh"],
+                check=True,
+                env=verify_env,
+            )
+
         if args.encrypt:
             with metrics.stage("qcow2-encrypted"):
                 await build_qcow2_locally(
