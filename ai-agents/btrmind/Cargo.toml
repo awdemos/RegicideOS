@@ -1,6 +1,6 @@
 [package]
 name = "btrmind"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 description = "AI-powered BTRFS storage monitoring and optimization for RegicideOS"
 license = "GPL-3.0"
