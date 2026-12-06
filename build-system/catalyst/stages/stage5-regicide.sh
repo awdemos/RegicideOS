@@ -14,6 +14,22 @@ cat > "${ROOTFS}/etc/portage/package.accept_keywords/regicide" << 'EOF'
 regicide-tools/* **
 EOF
 
+# Prefer Forge for compiling rust binaries when its backend loads into the
+# image's rustc.  Fail loudly or fall back clearly to stock cargo.
+if [[ -x "${ROOTFS}/opt/forge/bin/forge" ]]; then
+    echo "Checking Forge backend against the image's rustc ..."
+    if run_in_chroot /opt/forge/bin/forge doctor; then
+        echo "Forge backend OK — cargo shim will use it"
+    else
+        echo "WARNING: Forge backend failed in-chroot; falling back to stock cargo" >&2
+        rm -f "${ROOTFS}/usr/local/bin/cargo"
+        if [[ "${REGICIDE_FORGE_STRICT:-0}" == "1" ]]; then
+            echo "ERROR: REGICIDE_FORGE_STRICT=1 — aborting" >&2
+            exit 1
+        fi
+    fi
+fi
+
 REGICIDE_PACKAGES=(
     regicide-tools/regicide-installer
     app-misc/fastfetch

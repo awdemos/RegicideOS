@@ -261,6 +261,7 @@ async def build_cosmic(
         "stages/stage3-base-d.sh",
         "stages/stage3-base-e.sh",
         "stages/stage3-base-f.sh",
+        "stages/stage3c-forge.sh",
         "stages/stage4-cosmic-a.sh",
         "stages/stage4-cosmic-b.sh",
         "stages/stage5-regicide.sh",
