@@ -11,7 +11,7 @@ overlays/regicide-rust/
 ├── metadata/layout.conf        # Overlay name, masters, EAPI, priority
 ├── profiles/                     # Overlay profiles and package masks
 ├── dev-lang/rust/                # Rust toolchain ebuilds
-├── dev-rust/                     # Rust library ebuilds
+
 ├── regicide-tools/
 │   ├── btrmind/                  # BtrMind AI agent ebuild
 │   └── regicide-installer/       # OS installer ebuild

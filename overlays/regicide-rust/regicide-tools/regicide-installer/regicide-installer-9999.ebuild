@@ -56,3 +56,33 @@ src_test() {
 src_install() {
 	# The workspace Cargo configuration selects .cargo-targets/target.
 	local installer_bin="${S}/.cargo-targets/target/release/installer"
+	[[ -f "${installer_bin}" ]] || die "installer binary not found at ${installer_bin}"
+	newbin "${installer_bin}" regicide-installer
+
+	# Install documentation
+	dodoc "${S}/README.md"
+	dodoc "${S}/Handbook.md"
+
+	# Install example configurations if any exist.
+	if [[ -d "${FILESDIR}/regicide-config-examples" ]]; then
+		insinto /usr/share/regicide/installer
+		doins "${FILESDIR}/regicide-config-examples/"*
+	fi
+}
+
+pkg_postinst() {
+	elog "RegicideOS Installer ${PV} installed successfully!"
+	elog ""
+	elog "Usage:"
+	elog "  regicide-installer                    # Interactive installation"
+	elog "  regicide-installer -c config.toml    # Automated installation"
+	elog ""
+	elog "WARNING: This installer will completely erase the target drive!"
+	elog "Only run this when installing RegicideOS on a new system."
+	elog ""
+	elog "For installation instructions, see:"
+	elog "  /usr/share/doc/${PF}/Handbook.md"
+	elog "  https://github.com/awdemos/RegicideOS/blob/main/Handbook.md"
+	elog ""
+	elog "Example configs: /usr/share/regicide/installer/"
+}

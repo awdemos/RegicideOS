@@ -2,8 +2,7 @@
 # Optimized for AI development and embedded systems
 
 # Core Rust with embedded support
-dev-lang/rust embedded_targets rust-analyzer rust-src rustfmt clippy
-dev-lang/rust-bin embedded_targets
+dev-lang/rust rust-analyzer rust-src rustfmt clippy
 
 # Development tools
 dev-util/cargo audit tls

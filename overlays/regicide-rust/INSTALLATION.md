@@ -107,7 +107,7 @@ Add to `/etc/portage/package.use/regicide-rust`:
 
 ```bash
 # Enable embedded targets in Rust
-dev-lang/rust embedded_targets
+dev-lang/rust
 
 # Enable AI tools
 app-misc/regicide-ai-tools btrmind systemd

@@ -18,7 +18,7 @@ KEYWORDS="~amd64"
 IUSE="+exa +bat +ripgrep +fd +dust +procs +bottom +hyperfine +tokei +hyperfine +zoxide"
 
 DEPEND="
-	>=dev-lang/rust-1.75
+	>=dev-lang/rust-1.96
 	virtual/libiconv
 	sys-libs/ncurses
 "
