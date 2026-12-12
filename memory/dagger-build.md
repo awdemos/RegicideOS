@@ -29,3 +29,39 @@ Notes:
   not running, e.g. after suspend/resume), remove and recreate the container
   with the same `/var/lib/dagger` volume; a plain `podman restart` can fail
   with stale netavark/nftables state.
+
+## Detached (hours-long) builds without a terminal
+
+Agent/CI harnesses whose background wrapper cannot allocate a pty will kill
+the build client ("open terminal failed: not a terminal"). Detach via a
+systemd user unit instead — it survives session teardown and needs no pty:
+
+```bash
+cat > /tmp/run-build.sh <<'EOF'
+#!/bin/bash
+set -u
+cd /path/to/RegicideOS || exit 1
+export PATH="$PWD/.venv/bin:$HOME/.linuxbrew/bin:$HOME/.local/bin:/usr/bin:/bin"
+export DOCKER_HOST=unix:///run/podman/podman.sock
+export DAGGER_PROGRESS=plain DAGGER_NO_NAG=1
+export REGICIDE_SKIP_ROOTLESS_CHECK=1
+unset PYTHONPATH
+exec dagger run python build-system/dagger_pipeline.py --plain >> /tmp/build.log 2>&1
+EOF
+systemd-run --user --unit=regicideos-dagger-build --collect bash /tmp/run-build.sh
+systemctl --user status regicideos-dagger-build   # monitor
+```
+
+Gotchas that bite here:
+
+- Put the brew `docker` CLI (or any docker-compat client) on PATH **before**
+  `/usr/bin`: without it dagger cannot see the rootful engine and spins a
+  throwaway rootless engine that fails on the `dagger0` bridge.
+- `REGICIDE_SKIP_ROOTLESS_CHECK=1` is required in detached contexts — the
+  guard's `docker info` heuristic reports `rootless: true` for the unprivileged
+  client even against the rootful socket (see above).
+- The user unit dies on logout unless lingering is enabled
+  (`loginctl show-user "$USER" | grep Linger`).
+- Dagger cache makes killed runs resumable: completed stage execs are cached;
+  an in-flight emerge restarts that stage but skips merged packages.
+
