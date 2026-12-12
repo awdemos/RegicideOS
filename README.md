@@ -13,9 +13,9 @@ AI-native. Rust-first. Immutable Linux.
 [![Btrfs](https://img.shields.io/badge/Btrfs-8db600?style=for-the-badge&logo=linux&logoColor=white)](https://btrfs.wiki.kernel.org/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](https://www.gnu.org/licenses/gpl-3.0)
 
-**Latest release (draft):** [RegicideOS v0.0.2](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.2). Bootable live ISOs for RegicideOS (Gentoo) and RegicideOSArch (Arch), released in split chunks with SHA256 checksums because GitHub caps individual assets at 2 GiB.
+**Latest release (draft):** [RegicideOS v1.0.2](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2). Bootable live ISOs for RegicideOS (Gentoo) and RegicideOSArch (Arch), released in split chunks with SHA256 checksums because GitHub caps individual assets at 2 GiB.
 
-[Install](#install-and-build) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Download v0.0.2 (draft)](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.2)
+[Install](#install-and-build) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Download v1.0.2 (draft)](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2)
 
 </div>
 
@@ -151,11 +151,11 @@ sudo ./build-vm-image.sh \
     output/regicide-cosmic-enc.qcow2 20G
 ```
 
-Historical boot evidence: unencrypted and encrypted QCOW2 images were previously observed reaching a serial-console login prompt and the COSMIC greeter. Fresh current-source image certification is pending. Prebuilt live ISOs are in the [v0.0.2 draft](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.2). The default user is `regicide` with password `regicide`; root has no password set, so manage root with `sudo passwd root` after login. The example LUKS passphrase is `regicide-secure-test`. Write the passphrase file with `printf`; a trailing newline becomes part of the key.
+Historical boot evidence: unencrypted and encrypted QCOW2 images were previously observed reaching a serial-console login prompt and the COSMIC greeter. Fresh current-source image certification is pending. Prebuilt live ISOs are in the [v1.0.2 draft](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2). The default user is `regicide` with password `regicide`; root has no password set, so manage root with `sudo passwd root` after login. The example LUKS passphrase is `regicide-secure-test`. Write the passphrase file with `printf`; a trailing newline becomes part of the key.
 
 #### Live ISO
 
-Download the split ISO chunks from the [v0.0.2 release](https://github.com/awdemos/RegicideOS/releases/tag/v0.0.2), reassemble, and verify:
+Download the split ISO chunks from the [v1.0.2 release](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2), reassemble, and verify:
 
 ```bash
 # RegicideOS (Gentoo + COSMIC)
