@@ -35,7 +35,7 @@ RegicideOS is the primary Gentoo base. [RegicideOSArch](https://github.com/awdem
 
 Both distributions share one build discipline. Dagger drives repeatable, cached stages. Catalyst and Dagger produce the stage4 tarball, SquashFS image, QCOW2 image, and live ISO. Published images carry SHA256 checksums.
 
-regicideDB is the Turso-backed per-agent database and audit substrate. It keeps agent state and an audit record alongside the build and install work.
+RegicideDB is the Turso-backed per-agent database and audit substrate. It keeps agent state and an audit record alongside the build and install work.
 
 ## Security is a practice
 
