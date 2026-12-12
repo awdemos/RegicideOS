@@ -1,0 +1,26 @@
+[Unit]
+Description=RegicideDB hosted database service (local install)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=REGICIDEDB_ROOT=/var/lib/regidicedb
+Environment=REGICIDEDB_ADDR=127.0.0.1:8080
+# REGICIDEDB_ADMIN_TOKEN must be provided by the operator via a systemd
+# drop-in (systemctl edit regidicedb). Never set it in the image.
+ExecStart=/usr/local/bin/regidicedb-server
+Restart=on-failure
+RestartSec=5
+# Startup configuration errors must not crash-loop; the server exits 2 on
+# bad config and the unit refuses to restart in that case.
+RestartPreventExitStatus=2
+User=regicide
+Group=regicide
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/regidicedb
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

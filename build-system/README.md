@@ -208,3 +208,5 @@ Environment knobs:
 - `REGICIDE_BUILD_JOBS=<count>` — override compression and Portage workers. The default is `nproc - 1`, with a minimum of 1.
 - `REGICIDE_EXPORT_JOBS=<1-4>` — override concurrent artifact chunk exports. The default is `min(4, build jobs)`.
 - `REGICIDE_DEFER_FLATPAKS=0` — install the heavy Flatpak apps (protonvpn, OpenCode, ungoogled-chromium, BoxBuddy, SoundRecorder, virt-manager) at build time instead of via the first-boot `regicide-deferred-flatpaks.service`. Rio is not pre-installed.
+- `REGICIDE_INCLUDE_REGICIDEDB=0` — exclude regicideDB from the image. Default is `1` (install `regidicedb` + `regidicedb-server` + a systemd unit into `/usr/local/bin` and `/var/lib/regidicedb`).
+- `REGICIDEDB_BIN_DIR=<path>` — directory containing prebuilt `regidicedb` and `regidicedb-server` binaries (amd64 only). Only amd64 builds install a binary; arm64 builds always skip with a loud warning. The unit is not enabled by default; after first boot, set `REGICIDEDB_ADMIN_TOKEN` via `systemctl edit regidicedb` and `systemctl enable --now regidicedb`.
