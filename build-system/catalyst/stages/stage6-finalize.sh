@@ -13,6 +13,26 @@ echo "Applying post-build configuration..."
 "${CATALYST_DIR}/stage-update-sources.sh" "${ROOTFS}"
 run_in_chroot bash < "${CATALYST_DIR}/stage4-systemd-cosmic.sh"
 
+# Install regidicedb (product optional). Enabled by default; set
+# REGICIDE_INCLUDE_REGICIDEDB=0 to exclude it from the image. Only ships a
+# prebuilt binary for amd64; arm64 builds skip with a loud warning.
+REGICIDE_INCLUDE_REGICIDEDB="${REGICIDE_INCLUDE_REGICIDEDB:-1}"
+REGICIDEDB_BIN_DIR="${REGICIDEDB_BIN_DIR:-}"
+if [[ "${REGICIDE_INCLUDE_REGICIDEDB}" != "1" ]]; then
+    echo "Stage 6: regicideDB excluded (REGICIDE_INCLUDE_REGICIDEDB=${REGICIDE_INCLUDE_REGICIDEDB})"
+elif [[ "${REGICIDE_ARCH:-amd64}" != "amd64" ]]; then
+    echo "Stage 6: regicideDB skipped — no prebuilt ${REGICIDE_ARCH} binary; build one and set REGICIDEDB_BIN_DIR" >&2
+elif [[ -z "${REGICIDEDB_BIN_DIR}" || ! -x "${REGICIDEDB_BIN_DIR}/regidicedb" || ! -x "${REGICIDEDB_BIN_DIR}/regidicedb-server" ]]; then
+    echo "Stage 6: regicideDB enabled but binaries missing (REGICIDEDB_BIN_DIR='${REGICIDEDB_BIN_DIR}') — skipping install" >&2
+else
+    echo "Stage 6: installing regidicedb binaries from ${REGICIDEDB_BIN_DIR}"
+    install -Dm755 "${REGICIDEDB_BIN_DIR}/regidicedb" "${ROOTFS}/usr/local/bin/regidicedb"
+    install -Dm755 "${REGICIDEDB_BIN_DIR}/regidicedb-server" "${ROOTFS}/usr/local/bin/regidicedb-server"
+    install -Dm644 "${CATALYST_DIR}/../../data/regidicedb.service" "${ROOTFS}/etc/systemd/system/regidicedb.service"
+    mkdir -p "${ROOTFS}/var/lib/regidicedb"
+    run_in_chroot bash -c 'chown -R regicide:regicide /var/lib/regidicedb 2>/dev/null || true'
+fi
+
 echo "Cleaning up..."
 run_in_chroot bash <<'STAGE6CLEANEOF'
     rm -rf /var/tmp/portage/* /var/tmp/portage/.*[!.]* 2>/dev/null || true

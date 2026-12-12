@@ -319,6 +319,24 @@ async def build_cosmic(
                 )
                 .with_directory(f"{repo_path}/data", src.directory("data"))
             )
+            # regicideDB: installs only when enabled (default) and arch is
+            # amd64 with a prebuilt binary staged at REGICIDEDB_BIN_DIR.
+            # The mount/env only affects stage6's cache key, never stages 1-5.
+            include_regidicedb = os.environ.get("REGICIDE_INCLUDE_REGICIDEDB", "1") == "1"
+            bin_dir = os.environ.get("REGICIDEDB_BIN_DIR", "").strip()
+            build = build.with_env_variable(
+                "REGICIDE_INCLUDE_REGICIDEDB", "1" if include_regidicedb else "0"
+            )
+            if include_regidicedb and arch == "amd64" and bin_dir:
+                build = (
+                    build
+                    .with_mounted_directory(
+                        "/opt/regicidedb-bin", client.host().directory(bin_dir)
+                    )
+                    .with_env_variable("REGICIDEDB_BIN_DIR", "/opt/regicidedb-bin")
+                )
+            else:
+                build = build.with_env_variable("REGICIDEDB_BIN_DIR", "")
         build = build.with_exec([f"./{script}"], insecure_root_capabilities=True)
         if script_basename in (
             "stage2-sync.sh",
