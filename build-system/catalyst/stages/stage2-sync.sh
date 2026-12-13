@@ -57,6 +57,8 @@ cat > "${ROOTFS}/etc/portage/package.use/regicide-deps" << 'EOF'
 # zfs requires an older Python target than the system default (3.14);
 # its REQUIRED_USE only accepts python3_12/3_13.
 sys-fs/zfs PYTHON_TARGETS: python3_13
+# sys-fs/squashfs-tools requires zstd to support zstd compression.
+sys-fs/squashfs-tools zstd
 # podman >= 6 requires container-libs[extra].
 app-containers/container-libs extra
 # netavark (podman networking) requires nftables[json].

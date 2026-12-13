@@ -1,0 +1,5 @@
+[console_scripts]
+regicide-boot-revert = regicide_update.boot_revert:main
+regicide-image = regicide_update.cli_image:main
+regicide-rollback = regicide_update.cli_rollback:main
+regicide-update = regicide_update.cli_update:main

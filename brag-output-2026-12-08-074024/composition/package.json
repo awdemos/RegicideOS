@@ -1,0 +1,11 @@
+{
+  "name": "scaffold",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx --yes hyperframes@0.10.23 preview",
+    "check": "npx --yes hyperframes@0.10.23 check",
+    "render": "npx --yes hyperframes@0.10.23 render",
+    "share": "npx --yes hyperframes@0.10.23 share"
+  }
+}

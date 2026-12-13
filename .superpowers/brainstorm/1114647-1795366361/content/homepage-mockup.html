@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RegicideOS | Linux you can understand and own</title>
+  <meta name="description" content="RegicideOS is an immutable, Rust-first Gentoo Linux distribution with reproducible builds, Btrfs rollback, and commercial engineering support.">
+  <style>
+    :root {
+      --paper: #f6f2e9;
+      --paper-deep: #ece5d8;
+      --ink: #25211d;
+      --muted: #665f56;
+      --line: #d5ccbd;
+      --rust: #963f2e;
+      --rust-dark: #713022;
+      --green: #2f6251;
+      --white: #fffdf8;
+      --dark: #202824;
+      --max: 1180px;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--paper);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      line-height: 1.65;
+    }
+    a { color: inherit; }
+    .wrap { width: min(calc(100% - 40px), var(--max)); margin: 0 auto; }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--rust);
+      font-size: 12px;
+      font-weight: 750;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+    }
+    .eyebrow::before { content: ""; width: 22px; height: 2px; background: currentColor; }
+    h1, h2, h3 { line-height: 1.12; margin: 0; }
+    h1, h2 { font-family: Georgia, "Times New Roman", serif; font-weight: 500; letter-spacing: -.035em; }
+    h1 { font-size: clamp(48px, 7vw, 84px); max-width: 790px; }
+    h2 { font-size: clamp(36px, 4.5vw, 54px); }
+    h3 { font-size: 20px; }
+    p { margin: 0; }
+    .button-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+    .button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 48px;
+      padding: 0 21px;
+      border: 1px solid var(--rust);
+      border-radius: 4px;
+      background: var(--rust);
+      color: white;
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .button:hover { background: var(--rust-dark); }
+    .button.secondary { background: transparent; color: var(--rust); }
+    .button.secondary:hover { background: #963f2e0d; }
+    .button.light { background: var(--white); border-color: var(--white); color: var(--dark); }
+    .button.light-outline { background: transparent; border-color: #ffffff66; color: white; }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      border-bottom: 1px solid var(--line);
+      background: #f6f2e9ed;
+      backdrop-filter: blur(14px);
+    }
+    .nav { display: flex; align-items: center; justify-content: space-between; min-height: 74px; }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; letter-spacing: -.02em; text-decoration: none; }
+    .brand-mark {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--rust);
+      color: white;
+      font-family: Georgia, serif;
+      font-size: 21px;
+    }
+    .nav-links { display: flex; align-items: center; gap: 26px; font-size: 13px; }
+    .nav-links a { text-decoration: none; }
+    .nav-links a:hover { color: var(--rust); }
+    .nav-links .nav-cta { padding: 8px 13px; border: 1px solid var(--rust); border-radius: 3px; color: var(--rust); font-weight: 700; }
+    .hero { padding: 100px 0 74px; }
+    .hero-grid { display: grid; grid-template-columns: 1.5fr .8fr; gap: 70px; align-items: end; }
+    .hero-copy { margin-top: 22px; max-width: 650px; color: var(--muted); font-size: 19px; line-height: 1.7; }
+    .hero-note { border-left: 3px solid var(--rust); padding: 4px 0 4px 22px; margin-bottom: 8px; }
+    .hero-note strong { display: block; margin-bottom: 10px; font-size: 17px; }
+    .hero-note p { color: var(--muted); font-size: 14px; }
+    .hero-note .status { color: var(--green); font-size: 12px; font-weight: 750; letter-spacing: .1em; text-transform: uppercase; }
+    .stack { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .stack-inner { display: grid; grid-template-columns: repeat(5, 1fr); }
+    .stack-item { padding: 24px 14px; text-align: center; border-right: 1px solid var(--line); }
+    .stack-item:last-child { border-right: 0; }
+    .stack-item strong { display: block; font-size: 14px; }
+    .stack-item span { color: var(--muted); font-size: 12px; }
+    section { padding: 92px 0; }
+    .section-head { display: grid; grid-template-columns: 1fr 1fr; gap: 70px; align-items: end; margin-bottom: 46px; }
+    .section-head p { color: var(--muted); font-size: 17px; }
+    .section-head .eyebrow { margin-bottom: 15px; }
+    .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
+    .card { padding: 30px; border: 1px solid var(--line); border-radius: 6px; background: var(--white); }
+    .card-number { display: block; margin-bottom: 34px; color: var(--rust); font-family: Georgia, serif; font-size: 28px; }
+    .card h3 { margin-bottom: 13px; }
+    .card p { color: var(--muted); font-size: 14px; }
+    .architecture { background: var(--dark); color: white; }
+    .architecture .section-head p { color: #b9c5bf; }
+    .architecture .eyebrow { color: #d79580; }
+    .flow { display: grid; grid-template-columns: 1fr 36px 1fr 36px 1fr 36px 1fr; align-items: center; }
+    .flow-step { min-height: 190px; padding: 26px; border: 1px solid #ffffff2b; border-radius: 5px; }
+    .flow-step small { display: block; color: #d79580; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; margin-bottom: 28px; }
+    .flow-step strong { display: block; margin-bottom: 10px; font-size: 21px; }
+    .flow-step p { color: #b9c5bf; font-size: 13px; }
+    .arrow { color: #d79580; text-align: center; font-size: 24px; }
+    .status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+    .status-panel { padding: 34px; border: 1px solid var(--line); border-radius: 6px; }
+    .status-panel.progress { background: var(--paper-deep); }
+    .status-panel h3 { margin-bottom: 24px; }
+    .check-list { list-style: none; padding: 0; margin: 0; }
+    .check-list li { position: relative; padding: 13px 0 13px 28px; border-top: 1px solid var(--line); font-size: 14px; }
+    .check-list li::before { content: "✓"; position: absolute; left: 0; color: var(--green); font-weight: 800; }
+    .progress .check-list li::before { content: "→"; color: var(--rust); }
+    .honesty { margin-top: 22px; padding: 20px 24px; border-left: 3px solid var(--rust); background: #963f2e0a; color: var(--muted); font-size: 14px; }
+    .use-cases { display: grid; grid-template-columns: repeat(4, 1fr); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+    .use-case { padding: 28px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .use-case strong { display: block; margin-bottom: 9px; }
+    .use-case p { color: var(--muted); font-size: 13px; }
+    .start { padding: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+    .start-grid { display: grid; grid-template-columns: .8fr 1.2fr; }
+    .start-intro { padding: 80px 60px 80px 0; border-right: 1px solid var(--line); }
+    .start-intro p { margin-top: 20px; color: var(--muted); }
+    .steps { padding: 60px 0 60px 60px; }
+    .step { display: grid; grid-template-columns: 48px 1fr; gap: 18px; padding: 20px 0; }
+    .step-number { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--rust); border-radius: 50%; color: var(--rust); font-family: Georgia, serif; font-size: 20px; }
+    .step h3 { margin-bottom: 7px; }
+    .step p { color: var(--muted); font-size: 14px; }
+    .step a { color: var(--rust); font-weight: 700; }
+    .support { background: var(--rust); color: white; }
+    .support-grid { display: grid; grid-template-columns: 1.3fr .7fr; gap: 70px; align-items: center; }
+    .support .eyebrow { color: #f4c5b6; }
+    .support h2 { margin: 15px 0 22px; }
+    .support p { color: #f9ddd3; max-width: 650px; }
+    .support-actions { display: flex; flex-direction: column; gap: 12px; }
+    .support-actions .button { width: 100%; }
+    .faq { max-width: 850px; margin: 0 auto; }
+    .faq h2 { text-align: center; margin-bottom: 44px; }
+    details { border-top: 1px solid var(--line); padding: 22px 0; }
+    details:last-child { border-bottom: 1px solid var(--line); }
+    summary { cursor: pointer; font-weight: 750; }
+    details p { margin-top: 14px; color: var(--muted); font-size: 14px; }
+    footer { padding: 36px 0; border-top: 1px solid var(--line); }
+    .footer-inner { display: flex; justify-content: space-between; gap: 24px; color: var(--muted); font-size: 13px; }
+    .footer-links { display: flex; gap: 20px; }
+    @media (max-width: 900px) {
+      .nav-links a:not(.nav-cta) { display: none; }
+      .hero { padding-top: 70px; }
+      .hero-grid, .section-head, .support-grid { grid-template-columns: 1fr; gap: 34px; }
+      .hero-note { max-width: 500px; }
+      .stack-inner { grid-template-columns: repeat(3, 1fr); }
+      .stack-item:nth-child(3) { border-right: 0; }
+      .stack-item:nth-child(n+4) { border-top: 1px solid var(--line); }
+      .cards { grid-template-columns: 1fr; }
+      .flow { grid-template-columns: 1fr; gap: 12px; }
+      .flow-step { min-height: 0; }
+      .arrow { transform: rotate(90deg); }
+      .use-cases { grid-template-columns: 1fr 1fr; }
+      .start-grid { grid-template-columns: 1fr; }
+      .start-intro { padding: 60px 0 30px; border-right: 0; }
+      .steps { padding: 20px 0 60px; }
+    }
+    @media (max-width: 600px) {
+      .wrap { width: min(calc(100% - 28px), var(--max)); }
+      h1 { font-size: 46px; }
+      section { padding: 66px 0; }
+      .status-grid, .use-cases { grid-template-columns: 1fr; }
+      .stack-inner { grid-template-columns: 1fr 1fr; }
+      .stack-item:nth-child(3) { border-right: 1px solid var(--line); }
+      .stack-item:nth-child(even) { border-right: 0; }
+      .stack-item:nth-child(n+3) { border-top: 1px solid var(--line); }
+      .footer-inner, .footer-links { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#top"><span class="brand-mark">R</span> RegicideOS</a>
+      <nav class="nav-links" aria-label="Main navigation">
+        <a href="#architecture">Architecture</a>
+        <a href="#status">Project status</a>
+        <a href="#start">Get started</a>
+        <a href="#support">Support</a>
+        <a class="nav-cta" href="https://github.com/awdemos/RegicideOS/releases">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <div class="wrap hero">
+      <div class="hero-grid">
+        <div>
+          <span class="eyebrow">Open-source, immutable Gentoo Linux</span>
+          <h1>Linux you can understand and own.</h1>
+          <p class="hero-copy">RegicideOS combines reproducible source builds, Rust-first tooling, and Btrfs snapshots in a desktop system you can inspect, modify, and roll back.</p>
+          <div class="button-row">
+            <a class="button" href="https://github.com/awdemos/RegicideOS/releases">Get RegicideOS</a>
+            <a class="button secondary" href="#architecture">See how it works</a>
+          </div>
+        </div>
+        <aside class="hero-note">
+          <span class="status">Actively developed</span>
+          <strong>Honest status, not inflated promises.</strong>
+          <p>Bootable images and the core build pipeline work. Production hardening and hardware validation are active engineering work.</p>
+        </aside>
+      </div>
+    </div>
+
+    <div class="stack">
+      <div class="wrap stack-inner">
+        <div class="stack-item"><strong>Gentoo</strong><span>Source flexibility</span></div>
+        <div class="stack-item"><strong>Catalyst + Dagger</strong><span>Reproducible builds</span></div>
+        <div class="stack-item"><strong>Btrfs</strong><span>Snapshots and rollback</span></div>
+        <div class="stack-item"><strong>Rust</strong><span>Memory-safe tooling</span></div>
+        <div class="stack-item"><strong>COSMIC</strong><span>Modern desktop</span></div>
+      </div>
+    </div>
+
+    <section>
+      <div class="wrap">
+        <div class="section-head">
+          <div><span class="eyebrow">Why RegicideOS</span><h2>A system that stays understandable.</h2></div>
+          <p>Your operating system should not be a black box. RegicideOS keeps the path from source code to running machine visible, reproducible, and under your control.</p>
+        </div>
+        <div class="cards">
+          <article class="card"><span class="card-number">01</span><h3>Immutable without the mystery</h3><p>A read-only Btrfs root separates the system from stateful data. Updates are prepared offline, checked, and swapped atomically.</p></article>
+          <article class="card"><span class="card-number">02</span><h3>Source builds you can reproduce</h3><p>Gentoo and Catalyst define the system. Dagger turns the build into cacheable stages so you can inspect and change each part.</p></article>
+          <article class="card"><span class="card-number">03</span><h3>Recovery built into the design</h3><p>Btrfs snapshots and A/B system slots provide a practical path back when an update or configuration change goes wrong.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="architecture" id="architecture">
+      <div class="wrap">
+        <div class="section-head">
+          <div><span class="eyebrow">Architecture</span><h2>From source to a system you can recover.</h2></div>
+          <p>Each stage has a clear responsibility. The result is a desktop that combines Gentoo flexibility with a controlled, inspectable build and update process.</p>
+        </div>
+        <div class="flow">
+          <div class="flow-step"><small>01 / Define</small><strong>Source</strong><p>Gentoo packages, Catalyst specifications, overlays, and your own configuration.</p></div>
+          <div class="arrow">→</div>
+          <div class="flow-step"><small>02 / Build</small><strong>Pipeline</strong><p>Cacheable Dagger stages produce stage4, SquashFS, QCOW2, and ISO artifacts.</p></div>
+          <div class="arrow">→</div>
+          <div class="flow-step"><small>03 / Run</small><strong>Desktop</strong><p>COSMIC, Flatpak applications, Distrobox workspaces, and Rust-first local tools.</p></div>
+          <div class="arrow">→</div>
+          <div class="flow-step"><small>04 / Recover</small><strong>Rollback</strong><p>Btrfs snapshots and A/B updates preserve a path to the previous working system.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="status">
+      <div class="wrap">
+        <div class="section-head">
+          <div><span class="eyebrow">Project status</span><h2>Know what works today.</h2></div>
+          <p>RegicideOS is under active development. This site distinguishes verified capabilities from the production-readiness work still in progress.</p>
+        </div>
+        <div class="status-grid">
+          <article class="status-panel">
+            <h3>Implemented and exercised</h3>
+            <ul class="check-list">
+              <li>Gentoo and Catalyst build pipeline</li>
+              <li>Bootable QCOW2 and live ISO artifacts</li>
+              <li>Read-only Btrfs root and stateful subvolumes</li>
+              <li>Rust installer with UEFI and LUKS support</li>
+              <li>COSMIC desktop packages and greeter</li>
+              <li>BtrMind monitoring and reinforcement-learning prototype</li>
+            </ul>
+          </article>
+          <article class="status-panel progress">
+            <h3>Production-readiness work</h3>
+            <ul class="check-list">
+              <li>Expanded installer and update regression coverage</li>
+              <li>Stronger image verification and failure handling</li>
+              <li>Disposable VM boot, update, and rollback certification</li>
+              <li>Bare-metal hardware validation</li>
+              <li>Secure Boot and measured boot flows</li>
+              <li>Additional hardening and fleet operations</li>
+            </ul>
+          </article>
+        </div>
+        <div class="honesty"><strong>Security note:</strong> RegicideOS is not a hardened distribution by default. Secure Boot, measured boot, mandatory access control beyond Gentoo defaults, and complete production certification should not be assumed.</div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="section-head">
+          <div><span class="eyebrow">Who it is for</span><h2>For teams that need ownership.</h2></div>
+          <p>Use RegicideOS when auditability, source control, and recovery matter more than a vendor-curated desktop experience.</p>
+        </div>
+        <div class="use-cases">
+          <div class="use-case"><strong>Research and engineering</strong><p>Custom workstations with reproducible toolchains and isolated development environments.</p></div>
+          <div class="use-case"><strong>Security-conscious teams</strong><p>Inspectable builds and infrastructure that can be adapted to internal policy.</p></div>
+          <div class="use-case"><strong>AI and GPU systems</strong><p>A controllable Linux foundation for local AI, GPU tooling, and model infrastructure.</p></div>
+          <div class="use-case"><strong>Linux builders</strong><p>A practical codebase for learning immutable distribution design and systems engineering.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="start" id="start">
+      <div class="wrap start-grid">
+        <div class="start-intro"><span class="eyebrow">Get started</span><h2>Build, boot, evaluate.</h2><p>Start with a release image or inspect the complete build pipeline and create your own.</p></div>
+        <div class="steps">
+          <div class="step"><span class="step-number">1</span><div><h3>Choose your artifact</h3><p>Download a live ISO, QCOW2 virtual-machine image, or source build from the <a href="https://github.com/awdemos/RegicideOS/releases">release page</a>.</p></div></div>
+          <div class="step"><span class="step-number">2</span><div><h3>Verify before you boot</h3><p>Check the published SHA-256 digest and read the current installation and hardware notes.</p></div></div>
+          <div class="step"><span class="step-number">3</span><div><h3>Evaluate in a safe environment</h3><p>Use a VM or designated test machine. Read the <a href="https://github.com/awdemos/RegicideOS">project documentation</a> before any bare-metal installation.</p></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="support" id="support">
+      <div class="wrap support-grid">
+        <div><span class="eyebrow">Commercial engineering support</span><h2>Bring us the difficult deployment.</h2><p>Get direct help with Catalyst and Dagger builds, custom images, Btrfs layouts, hardware bring-up, update systems, monitoring, and production hardening. Scoped quotes, pay as you go, no retainer requirement.</p></div>
+        <div class="support-actions"><a class="button light" href="https://vibecodingagency.com/strategy-call/">Discuss your deployment</a><a class="button light-outline" href="mailto:contact@vibecodingagency.com">Email the engineering team</a></div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap faq">
+        <h2>Common questions</h2>
+        <details open><summary>Is RegicideOS production ready?</summary><p>The core system builds and boots, but full production readiness requires the verification program documented in the project repository. Evaluate it in a VM or test environment and review the current status before deployment.</p></details>
+        <details><summary>Is this another container-only immutable desktop?</summary><p>No. The base system is immutable, while Flatpak and Distrobox provide flexible application and development environments. Gentoo and Portage remain available when you intentionally customize the system.</p></details>
+        <details><summary>Can I build a custom organizational image?</summary><p>Yes. The Catalyst specifications, overlays, and Dagger pipeline are the intended customization path. Commercial support is available for organizational images and deployment requirements.</p></details>
+        <details><summary>How do I contribute?</summary><p>Start with the repository documentation and current status. Reproducible bug reports, hardware evidence, documentation corrections, and focused tests are valuable contributions.</p></details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap footer-inner">
+      <span>RegicideOS. Open-source systems you can understand and own.</span>
+      <div class="footer-links"><a href="https://github.com/awdemos/RegicideOS">GitHub</a><a href="https://github.com/awdemos/RegicideOS/releases">Releases</a><a href="#status">Status</a><a href="#support">Support</a></div>
+    </div>
+  </footer>
+</body>
+</html>

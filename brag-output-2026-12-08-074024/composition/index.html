@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en" data-resolution="landscape">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <script src="assets/gsap.min.js"></script>
+    <style>
+      :root {
+        --ground: #0b0b0c;
+        --panel: #141415;
+        --line: #262627;
+        --text: #f2f0ed;
+        --muted: #97928d;
+        --red: #e8333f;
+        --red-bright: #ff4653;
+        --mono: "JetBrains Mono", monospace;
+        --sans: Inter, Roboto, sans-serif;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body {
+        width: 1920px; height: 1080px; overflow: hidden;
+        background: var(--ground);
+      }
+      #root {
+        position: relative; width: 1920px; height: 1080px;
+        background:
+          radial-gradient(ellipse 70% 45% at 50% -10%, rgba(232, 51, 63, 0.12), transparent 70%),
+          linear-gradient(180deg, #101011, var(--ground) 70%);
+        font-family: var(--sans);
+        overflow: hidden;
+      }
+      .grid-layer {
+        position: absolute; inset: 0;
+        background-image:
+          linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px);
+        background-size: 96px 96px;
+        mask-image: linear-gradient(180deg, rgba(0,0,0,0.6), transparent 75%);
+        -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.6), transparent 75%);
+      }
+      .glow {
+        position: absolute; top: -260px; left: 50%; transform: translateX(-50%);
+        width: 1100px; height: 520px; border-radius: 50%;
+        background: radial-gradient(ellipse, rgba(255, 70, 83, 0.35), transparent 68%);
+        filter: blur(30px);
+        opacity: 0.6;
+      }
+
+      /* Scene 1: boot log */
+      .boot-wrap {
+        position: absolute; left: 220px; top: 250px; width: 1480px;
+        font-family: var(--mono);
+      }
+      .boot-head {
+        font-size: 28px; color: var(--muted); letter-spacing: 0.08em;
+        margin-bottom: 26px; display: flex; align-items: center; gap: 14px;
+      }
+      .boot-head .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red-bright); box-shadow: 0 0 12px var(--red-bright); }
+      .boot-line { font-size: 34px; color: var(--text); line-height: 2.1; white-space: nowrap; }
+      .boot-line .ok { color: var(--red-bright); font-weight: 700; }
+      .boot-line .cmd { color: var(--text); }
+      .boot-line .muted { color: var(--muted); }
+      .cursor { display: inline-block; width: 22px; height: 38px; background: var(--red-bright); vertical-align: middle; margin-left: 8px; box-shadow: 0 0 16px var(--red-bright); }
+
+      /* Scene 2: reveal */
+      .reveal-wrap {
+        position: absolute; inset: 0;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        text-align: center;
+      }
+      .wordmark {
+        font-size: 168px; font-weight: 700; letter-spacing: -0.045em; line-height: 1.0;
+        color: var(--text);
+      }
+      .wordmark .slash { color: var(--red-bright); font-weight: 400; }
+      .wordmark .hl { color: var(--red-bright); }
+      .tagline {
+        margin-top: 42px; font-family: var(--mono); font-size: 34px; letter-spacing: 0.04em;
+        color: var(--muted);
+      }
+      .tagline .hl { color: var(--red-bright); }
+      .underline {
+        margin-top: 34px; height: 6px; width: 620px; background: var(--red-bright);
+        transform: scaleX(0); transform-origin: center;
+        box-shadow: 0 0 22px rgba(255,70,83,0.6);
+      }
+
+      /* Scene 3: facts */
+      .facts-wrap {
+        position: absolute; left: 220px; top: 210px; width: 1480px;
+      }
+      .fact {
+        display: flex; align-items: center; gap: 26px;
+        padding: 34px 38px; margin-bottom: 26px;
+        background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--red-bright);
+        opacity: 0; transform: translateX(-40px);
+      }
+      .fact .num { font-family: var(--mono); font-size: 28px; color: var(--red-bright); min-width: 56px; }
+      .fact .txt { font-size: 38px; font-weight: 500; color: var(--text); letter-spacing: -0.01em; }
+
+      /* Scene 4: audit terminal */
+      .audit-wrap {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      }
+      .audit-card {
+        width: 1150px; background: #0e0e0f; border: 1px solid var(--line); border-top: 3px solid var(--red);
+        font-family: var(--mono); box-shadow: 0 0 90px rgba(232,51,63,0.10);
+      }
+      .audit-bar { display: flex; align-items: center; gap: 10px; padding: 16px 22px; border-bottom: 1px solid var(--line); }
+      .audit-bar b { width: 12px; height: 12px; border-radius: 50%; background: #3a3a3c; }
+      .audit-bar span { margin-left: auto; color: var(--muted); font-size: 28px; letter-spacing: 0.06em; }
+      .audit-body { padding: 34px 38px; font-size: 27px; line-height: 2.0; color: var(--text); }
+      .audit-body .ok { color: var(--red-bright); font-weight: 700; }
+      .audit-body .path { color: var(--muted); }
+      .audit-line { opacity: 0; }
+
+      /* Scene 5: release badge */
+      .release-wrap {
+        position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        text-align: center; padding: 0 160px;
+      }
+      .pill {
+        display: inline-block; font-family: var(--mono); font-size: 28px; letter-spacing: 0.1em;
+        color: var(--red-bright); border: 1px solid var(--red); padding: 10px 26px; margin-bottom: 40px;
+        background: rgba(232,51,63,0.08);
+      }
+      .release-title { font-size: 82px; font-weight: 700; letter-spacing: -0.035em; color: var(--text); line-height: 1.08; }
+      .release-title .hl { color: var(--red-bright); }
+      .release-sub { margin-top: 34px; font-family: var(--mono); font-size: 28px; color: var(--muted); letter-spacing: 0.05em; }
+      .release-sub .hl { color: var(--text); }
+
+      /* Scene 6: outro */
+      .outro-wrap {
+        position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        text-align: center;
+      }
+      .outro-word { font-size: 150px; font-weight: 800; letter-spacing: -0.045em; color: var(--text); }
+      .outro-word .slash { color: var(--red-bright); font-weight: 400; }
+      .outro-word .hl { color: var(--red-bright); }
+      .outro-domain { margin-top: 24px; font-family: var(--mono); font-size: 32px; letter-spacing: 0.12em; color: var(--muted); }
+      .outro-domain .hl { color: var(--red-bright); }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="28"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div class="grid-layer"></div>
+      <div class="glow" id="glow"></div>
+
+      <!-- S1: boot log -->
+      <div class="boot-wrap" id="scene1">
+        <div class="boot-head"><span class="dot"></span> tty1 — regicideos</div>
+        <div class="boot-line" id="boot-1"><span class="cmd">root@regicide:~#</span> boot --verbose</div>
+        <div class="boot-line" id="boot-2"><span class="ok">[  OK  ]</span> kernel: Linux, read-only root</div>
+        <div class="boot-line" id="boot-3"><span class="ok">[  OK  ]</span> mount: Btrfs subvolume verified</div>
+        <div class="boot-line" id="boot-4"><span class="ok">[  OK  ]</span> integrity: SHA256 manifest clean</div>
+        <div class="boot-line" id="boot-5"><span class="ok">[  OK  ]</span> dagger: stage cache hit <span class="muted">· 6 stages</span></div>
+        <div class="boot-line" id="boot-6"><span class="cursor"></span></div>
+      </div>
+
+      <!-- S2: reveal -->
+      <div class="reveal-wrap" id="scene2">
+        <div class="wordmark" id="wordmark">REGICIDE<span class="slash">/</span><span class="hl">OS</span></div>
+        <div class="tagline" id="tagline">AI-native <span class="hl">·</span> Rust-first <span class="hl">·</span> Immutable Linux</div>
+        <div class="underline" id="underline"></div>
+      </div>
+
+      <!-- S3: facts -->
+      <div class="facts-wrap" id="scene3">
+        <div class="fact" id="fact-1"><span class="num">01</span><span class="txt">Read-only Btrfs root — stateful data on separate subvolumes</span></div>
+        <div class="fact" id="fact-2"><span class="num">02</span><span class="txt">COSMIC desktop — atomic, verified updates</span></div>
+        <div class="fact" id="fact-3"><span class="num">03</span><span class="txt">Live ISOs — split chunks + SHA256 checksums</span></div>
+      </div>
+
+      <!-- S4: audit -->
+      <div class="audit-wrap" id="scene4">
+        <div class="audit-card">
+          <div class="audit-bar"><b></b><b></b><b></b><span>regidicedb — verify</span></div>
+          <div class="audit-body">
+            <div class="audit-line" id="audit-1"><span class="path">root@regicide:~#</span> regidicedb verify agent.db</div>
+            <div class="audit-line" id="audit-2"><span class="ok">[  OK  ]</span> audit: statement log contiguous</div>
+            <div class="audit-line" id="audit-3"><span class="ok">[  OK  ]</span> snapshot: SHA256 manifest verified</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- S5: release -->
+      <div class="release-wrap" id="scene5">
+        <div class="pill" id="pill">v0.0.2 — LIVE RELEASE</div>
+        <div class="release-title" id="release-title">Built in the open.<br><span class="hl">Verified every line.</span></div>
+        <div class="release-sub" id="release-sub">905 packages <span class="hl">·</span> COSMIC <span class="hl">·</span> Gentoo <span class="hl">·</span> Dagger + Catalyst pipeline</div>
+      </div>
+
+      <!-- S6: outro -->
+      <div class="outro-wrap" id="scene6">
+        <div class="outro-word" id="outro-word">REGICIDE<span class="slash">/</span><span class="hl">OS</span></div>
+        <div class="outro-domain" id="outro-domain">regicide<span class="hl">os</span>.com</div>
+      </div>
+
+      <audio id="music" data-start="0" data-track-index="0" data-volume="0.26" src="assets/music/happy-beats-business-moves-vol-11-by-ende-dot-app.mp3"></audio>
+
+      <audio id="sfx-1" data-start="0.10" data-track-index="1" data-volume="0.55" src="assets/sfx/keyboard/keypress-001.wav" data-duration="0.3"></audio>
+      <audio id="sfx-2" data-start="0.65" data-track-index="1" data-volume="0.55" src="assets/sfx/keyboard/keypress-002.wav" data-duration="0.3"></audio>
+      <audio id="sfx-3" data-start="1.20" data-track-index="1" data-volume="0.55" src="assets/sfx/keyboard/keypress-003.wav" data-duration="0.3"></audio>
+      <audio id="sfx-4" data-start="1.75" data-track-index="1" data-volume="0.55" src="assets/sfx/keyboard/keypress-004.wav" data-duration="0.3"></audio>
+      <audio id="sfx-5" data-start="2.30" data-track-index="1" data-volume="0.55" src="assets/sfx/keyboard/keypress-005.wav" data-duration="0.3"></audio>
+      <audio id="sfx-6" data-start="5.80" data-track-index="1" data-volume="0.75" src="assets/sfx/impact/impactGeneric_light_000.ogg" data-duration="0.3"></audio>
+      <audio id="sfx-7" data-start="10.10" data-track-index="1" data-volume="0.5" src="assets/sfx/ui/switch1.ogg" data-duration="0.3"></audio>
+      <audio id="sfx-8" data-start="11.35" data-track-index="1" data-volume="0.5" src="assets/sfx/ui/switch1.ogg" data-duration="0.3"></audio>
+      <audio id="sfx-9" data-start="12.60" data-track-index="1" data-volume="0.5" src="assets/sfx/ui/switch1.ogg" data-duration="0.3"></audio>
+      <audio id="sfx-10" data-start="15.60" data-track-index="1" data-volume="0.55" src="assets/sfx/keyboard/keypress-006.wav" data-duration="0.3"></audio>
+      <audio id="sfx-11" data-start="16.30" data-track-index="1" data-volume="0.5" src="assets/sfx/keyboard/keypress-007.wav" data-duration="0.3"></audio>
+      <audio id="sfx-12" data-start="17.00" data-track-index="1" data-volume="0.5" src="assets/sfx/keyboard/keypress-008.wav" data-duration="0.3"></audio>
+      <audio id="sfx-13" data-start="21.20" data-track-index="1" data-volume="0.75" src="assets/sfx/impact/impactGeneric_light_000.ogg" data-duration="0.3"></audio>
+      <audio id="sfx-14" data-start="24.40" data-track-index="1" data-volume="0.8" src="assets/sfx/impact/impactBell_heavy_000.ogg" data-duration="0.3"></audio>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+
+      // Breathing glow (subtle, time-based)
+      tl.to("#glow", { scale: 1.12, opacity: 0.85, duration: 2.6, ease: "sine.inOut", yoyo: true, repeat: -1 }, 0);
+
+      // S1 — boot log (0–5.4s)
+      tl.fromTo("#scene1", { opacity: 0 }, { opacity: 1, duration: 0.25, ease: "power2.out" }, 0);
+      tl.fromTo("#boot-1", { opacity: 0, x: -18 }, { opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }, 0.10);
+      tl.fromTo("#boot-2", { opacity: 0, x: -18 }, { opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }, 0.65);
+      tl.fromTo("#boot-3", { opacity: 0, x: -18 }, { opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }, 1.20);
+      tl.fromTo("#boot-4", { opacity: 0, x: -18 }, { opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }, 1.75);
+      tl.fromTo("#boot-5", { opacity: 0, x: -18 }, { opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }, 2.30);
+      tl.to("#scene1", { opacity: 0, duration: 0.35, ease: "power2.in" }, 5.05);
+
+      // S2 — reveal (5.4–9.9s)
+      tl.fromTo("#scene2", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 5.4);
+      tl.fromTo("#wordmark", { opacity: 0, scale: 0.82, filter: "blur(14px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.55, ease: "power4.out" }, 5.4);
+      tl.fromTo("#underline", { scaleX: 0 }, { scaleX: 1, duration: 0.7, ease: "power3.inOut" }, 5.95);
+      tl.fromTo("#tagline", { opacity: 0, y: 26 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 6.15);
+      tl.to("#scene2", { opacity: 0, duration: 0.4, ease: "power2.in" }, 9.45);
+
+      // S3 — facts (9.9–15.4s)
+      tl.fromTo("#scene3", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 9.9);
+      tl.fromTo("#fact-1", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 10.10);
+      tl.fromTo("#fact-2", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 11.35);
+      tl.fromTo("#fact-3", { opacity: 0, x: -40 }, { opacity: 1, x: 0, duration: 0.45, ease: "power3.out" }, 12.60);
+      tl.to("#scene3", { opacity: 0, duration: 0.35, ease: "power2.in" }, 14.95);
+
+      // S4 — audit (15.4–19.9s)
+      tl.fromTo("#scene4", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 15.4);
+      tl.fromTo("#audit-1", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 15.60);
+      tl.fromTo("#audit-2", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 16.30);
+      tl.fromTo("#audit-3", { opacity: 0, y: 14 }, { opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }, 17.00);
+      tl.to("#scene4", { opacity: 0, duration: 0.4, ease: "power2.in" }, 19.55);
+
+      // S5 — release (19.9–24.4s)
+      tl.fromTo("#scene5", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 19.9);
+      tl.fromTo("#pill", { opacity: 0, y: -18 }, { opacity: 1, y: 0, duration: 0.4, ease: "power3.out" }, 20.0);
+      tl.fromTo("#release-title", { opacity: 0, scale: 0.92, filter: "blur(8px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.55, ease: "power4.out" }, 20.35);
+      tl.fromTo("#release-sub", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 20.75);
+      tl.to("#scene5", { opacity: 0, duration: 0.4, ease: "power2.in" }, 23.95);
+
+      // S6 — outro (24.4–28.0s)
+      tl.fromTo("#scene6", { opacity: 0 }, { opacity: 1, duration: 0.3 }, 24.4);
+      tl.fromTo("#outro-word", { opacity: 0, scale: 0.88, filter: "blur(10px)" }, { opacity: 1, scale: 1, filter: "blur(0px)", duration: 0.6, ease: "power4.out" }, 24.4);
+      tl.fromTo("#outro-domain", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.5, ease: "power3.out" }, 24.85);
+      tl.to("#scene6", { opacity: 0, duration: 0.8, ease: "power2.in" }, 27.15);
+
+      // Music: duck under outro, then fade out
+      tl.to("#music", { volume: 0.16, duration: 1.4, ease: "sine.inOut" }, 23.9);
+      tl.to("#music", { volume: 0, duration: 0.7, ease: "sine.in" }, 26.55);
+
+      window.__timelines["main"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

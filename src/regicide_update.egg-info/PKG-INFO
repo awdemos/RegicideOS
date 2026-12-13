@@ -1,0 +1,12 @@
+Metadata-Version: 2.4
+Name: regicide-update
+Version: 1.0.2
+Summary: Portage-based update and rollback suite for RegicideOS
+Requires-Python: >=3.12
+License-File: LICENSE
+Provides-Extra: dev
+Requires-Dist: dagger-io<0.22,>=0.21; extra == "dev"
+Requires-Dist: hypothesis>=6.170.29; extra == "dev"
+Requires-Dist: pytest>=8.0; extra == "dev"
+Requires-Dist: toml>=0.10; extra == "dev"
+Dynamic: license-file
