@@ -33,6 +33,9 @@ build/
 dist/
 output/
 *.iso
+*.manifest
+regicide-binpkgs-*.tar
+stage4-*.tar.xz
 *.img
 *.qcow2
 *.qcow2.*

@@ -63,7 +63,7 @@ DAGGER_BIN=$(find_dagger) || {
 }
 regicide_log "Using dagger CLI: $DAGGER_BIN"
 
-DAGGER_VERSION=$($DAGGER_BIN version | awk '{print $2}' | sed 's/^v//')
+DAGGER_VERSION=$($DAGGER_BIN version | head -1 | awk '{print $2}' | sed 's/^v//')
 regicide_log "Dagger CLI version: $DAGGER_VERSION"
 
 # Ensure venv exists with matching dagger-io
@@ -84,11 +84,42 @@ python3 -c "import dagger; _ = dagger.Config" || {
     exit 1
 }
 
+# Auto-select the rootful Podman socket when present and DOCKER_HOST is unset,
+# so the script can run non-interactively under sudo.
+if [[ -z "${DOCKER_HOST:-}" ]]; then
+    for sock in /run/podman/podman.sock /var/run/podman/podman.sock; do
+        if [[ -S "$sock" ]]; then
+            export DOCKER_HOST="unix://$sock"
+            regicide_success "Using rootful Podman socket: $sock"
+            break
+        fi
+    done
+fi
+
 regicide_require_rootful_runtime
 
 regicide_log "Starting fresh RegicideOS ISO build..."
 cd "$ROOT_DIR"
+
+# When invoked under sudo, record the original invoking user so the artifacts
+# produced by the (root) build can be chowned back to them afterwards.
+ORIG_USER="${SUDO_USER:-$(id -un)}"
+
+set +e
 DAGGER_PROGRESS=plain "$DAGGER_BIN" run python build-system/dagger_pipeline.py --plain --iso --skip-sign
+BUILD_RC=$?
+set -e
+
+# Restore ownership/permission of the build output so the invoking user can
+# read, delete, and commit-wipe it without needing sudo.
+if [[ "$ORIG_USER" != "root" ]] && [[ -d "${ROOT_DIR}/build-system/catalyst/output" ]]; then
+    chown -R "${ORIG_USER}:" "${ROOT_DIR}/build-system/catalyst/output" 2>/dev/null || true
+    chmod -R u+rwX "${ROOT_DIR}/build-system/catalyst/output" 2>/dev/null || true
+fi
+
+if [[ "$BUILD_RC" -ne 0 ]]; then
+    exit "$BUILD_RC"
+fi
 
 ISO_PATH="${ROOT_DIR}/build-system/catalyst/output/regicide-cosmic-amd64.iso"
 if [[ -f "$ISO_PATH" ]]; then

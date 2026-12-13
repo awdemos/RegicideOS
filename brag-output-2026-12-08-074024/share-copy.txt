@@ -1,0 +1,2 @@
+RegicideOS. AI-native, Rust-first, immutable Linux.
+Read-only Btrfs root, COSMIC desktop, published SHA256-verified ISOs. Built in the open. regicideos.com

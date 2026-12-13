@@ -1,0 +1,6 @@
+
+[dev]
+dagger-io<0.22,>=0.21
+hypothesis>=6.170.29
+pytest>=8.0
+toml>=0.10
