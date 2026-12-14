@@ -1,4 +1,4 @@
-# Dagger build — working invocation
+# Dagger build - working invocation
 
 **Verified working:** 2026-08-26
 
@@ -17,9 +17,9 @@ DOCKER_HOST=unix:///run/podman/podman.sock sudo -E \
 
 Notes:
 
-- Use the full path `~/.local/bin/dagger` — `sudo` resets `PATH`, so a bare
+- Use the full path `~/.local/bin/dagger` - `sudo` resets `PATH`, so a bare
   `dagger` is not found when it is only installed for the user.
-- Run the pipeline with `.venv/bin/python`, not bare `python` — under `sudo`
+- Run the pipeline with `.venv/bin/python`, not bare `python` - under `sudo`
   the system interpreter is used, which lacks the `dagger-io` package
   (`ModuleNotFoundError: No module named 'dagger'`). The repo `.venv` has it.
 - The `regicide-binpkgs-v5` binpkg cache lives in the Dagger engine's
@@ -34,7 +34,7 @@ Notes:
 
 Agent/CI harnesses whose background wrapper cannot allocate a pty will kill
 the build client ("open terminal failed: not a terminal"). Detach via a
-systemd user unit instead — it survives session teardown and needs no pty:
+systemd user unit instead - it survives session teardown and needs no pty:
 
 ```bash
 cat > /tmp/run-build.sh <<'EOF'
@@ -57,7 +57,7 @@ Gotchas that bite here:
 - Put the brew `docker` CLI (or any docker-compat client) on PATH **before**
   `/usr/bin`: without it dagger cannot see the rootful engine and spins a
   throwaway rootless engine that fails on the `dagger0` bridge.
-- `REGICIDE_SKIP_ROOTLESS_CHECK=1` is required in detached contexts — the
+- `REGICIDE_SKIP_ROOTLESS_CHECK=1` is required in detached contexts - the
   guard's `docker info` heuristic reports `rootless: true` for the unprivileged
   client even against the rootful socket (see above).
 - The user unit dies on logout unless lingering is enabled
