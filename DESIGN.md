@@ -1,4 +1,4 @@
-# RegicideOS First-User GPU Homepage — Design Document
+# RegicideOS First-User GPU Homepage - Design Document
 
 ## Purpose
 A local, self-contained landing page placed on the default RegicideOS account (`regicide`) so a first-time user sees the Vibe Coding Agency GPU rental offering immediately. The page links to the public `vibecodingagency.com/gpus/` catalog and carries RegicideOS attribution through UTM parameters.
@@ -25,15 +25,15 @@ This page is an extension of the Vibe Coding Agency marketing site, not a separa
 - Self-host via Google Fonts CSS link for offline-independence is not required because the page opens in a browser with network access.
 
 ## Page anatomy
-1. **Fixed header** — Vibe Coding Agency mark + wordmark, plus two primary actions:
+1. **Fixed header** - Vibe Coding Agency mark + wordmark, plus two primary actions:
    - "GPU rentals" → external `https://vibecodingagency.com/gpus/?utm_source=regicideos&utm_medium=website&utm_campaign=first_user`
    - "UltraWork" → external `https://vibecodingagency.com/gpu-cloud/?utm_source=regicideos&utm_medium=website&utm_campaign=first_user`
    - No hamburger; local page only needs simple navigation.
-2. **Hero** — left-aligned headline, 20-word subtext max, two CTAs (primary to GPU catalog, secondary to UltraWork), atmospheric green/blue radial glows, no full-height hero to avoid pushing content below fold.
-3. **GPU catalog preview** — three data cards for H200, B200, RTX PRO 6000 showing GPU name, monthly price, vCPU/RAM shape, and a link to the full catalog. Because this is a marketing teaser, we show representative cards rather than a live table.
-4. **Workload guidance** — a two-column layout matching the guidance text the user provided, using plain cards with short headings and one-line bullets.
-5. **Why Vibe Coding Agency** — three value cards: bare-metal access, no long-term contracts, SSH-ready instances.
-6. **Footer** — minimal copyright, support email, and links to the external site.
+2. **Hero** - left-aligned headline, 20-word subtext max, two CTAs (primary to GPU catalog, secondary to UltraWork), atmospheric green/blue radial glows, no full-height hero to avoid pushing content below fold.
+3. **GPU catalog preview** - three data cards for H200, B200, RTX PRO 6000 showing GPU name, monthly price, vCPU/RAM shape, and a link to the full catalog. Because this is a marketing teaser, we show representative cards rather than a live table.
+4. **Workload guidance** - a two-column layout matching the guidance text the user provided, using plain cards with short headings and one-line bullets.
+5. **Why Vibe Coding Agency** - three value cards: bare-metal access, no long-term contracts, SSH-ready instances.
+6. **Footer** - minimal copyright, support email, and links to the external site.
 
 ## Interaction
 - All CTA buttons use the accent color with dark text and hover to `accent-hover`.
