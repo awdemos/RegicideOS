@@ -59,9 +59,10 @@ echo "${FORGE_SHA256}  ${ARCHIVE}" | sha256sum -c - || {
     exit 1
 }
 
-# Refuse archive entries that would escape FORGE_HOME (path traversal /
-# absolute paths) even though the archive is SHA-256-pinned.
-if tar -tzf "${ARCHIVE}" | grep -E "(^\.?/|(^|/)\.\.(/|$)|^\./\.\.)"; then
+# Refuse archive entries that would escape FORGE_HOME (absolute paths or
+# .. traversal). The ./ prefix release tarballs use is benign: extraction
+# runs with --strip-components=1.
+if tar -tzf "${ARCHIVE}" | grep -E "(^/|(^|/)\.\.(/|$))"; then
     echo "ERROR: tarball contains suspicious paths - refusing to extract" >&2
     exit 1
 fi

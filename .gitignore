@@ -87,3 +87,4 @@ session-*.md
 build-dagger*.frozen
 build-dagger*.log.attempt*
 build-system/catalyst/generated/
+brag-output-*/
