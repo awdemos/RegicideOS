@@ -754,12 +754,50 @@ fn get_layouts() -> HashMap<String, Vec<Partition>> {
     layouts
 }
 
+/// Kernel partition device path for partition `n` (1-based) of `drive`.
+/// `drive` may be bare ("nvme0n1") or absolute ("/dev/nvme0n1"); names
+/// ending in a digit (nvme, mmcblk) take the kernel 'p' separator,
+/// letter-suffixed names (sd, vd, xvd) do not.
+fn partition_device_name(drive: &str, n: u32) -> String {
+    let base = drive.trim_start_matches("/dev/");
+    let sep = if base.chars().last().is_some_and(|c| c.is_ascii_digit()) {
+        "p"
+    } else {
+        ""
+    };
+    format!("/dev/{base}{sep}{n}")
+}
+
+/// Disk device path underlying a partition path: /dev/nvme0n1p1 →
+/// /dev/nvme0n1, /dev/sda1 → /dev/sda, /dev/mmcblk0p10 → /dev/mmcblk0.
+fn disk_base_of(partition: &str) -> String {
+    let base = partition.trim_start_matches("/dev/");
+    let stripped = match base.rsplit_once('p') {
+        Some((b, num)) if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit()) => {
+            b.to_string()
+        }
+        _ => base
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .to_string(),
+    };
+    format!("/dev/{stripped}")
+}
+
 fn wait_for_partitions(drive: &str, expected_count: usize) -> Result<Vec<String>> {
     info("Waiting for kernel to recognize new partitions...");
 
     // Give the kernel a moment to recognize partitions
     std::thread::sleep(std::time::Duration::from_secs(2));
 
+    // Normalize to an absolute path: the numbered fallback below checks
+    // Path::exists(), which is cwd-relative for bare names and would
+    // silently never match ("sda1" vs "/dev/sda1").
+    let drive = if drive.starts_with("/dev/") {
+        drive.to_string()
+    } else {
+        format!("/dev/{drive}")
+    };
+    let drive = drive.as_str();
     let drive_base = drive.split('/').next_back().unwrap_or("");
     let mut partition_names = Vec::new();
 
@@ -814,12 +852,7 @@ fn wait_for_partitions(drive: &str, expected_count: usize) -> Result<Vec<String>
     if partition_names.len() != expected_count {
         partition_names.clear();
         for i in 1..=expected_count {
-            let part_name =
-                if drive.contains("nvme") || drive.chars().last().unwrap_or('a').is_ascii_digit() {
-                    format!("{drive}p{i}")
-                } else {
-                    format!("{drive}{i}")
-                };
+            let part_name = partition_device_name(drive, i as u32);
 
             if Path::new(&part_name).exists() {
                 partition_names.push(part_name);
@@ -846,12 +879,7 @@ fn wait_for_partitions(drive: &str, expected_count: usize) -> Result<Vec<String>
     // Try detection again after refresh
     partition_names.clear();
     for i in 1..=expected_count {
-        let part_name =
-            if drive.contains("nvme") || drive.chars().last().unwrap_or('a').is_ascii_digit() {
-                format!("{drive}p{i}")
-            } else {
-                format!("{drive}{i}")
-            };
+        let part_name = partition_device_name(drive, i as u32);
 
         if Path::new(&part_name).exists() {
             partition_names.push(part_name);
@@ -898,16 +926,7 @@ fn set_efi_boot_flag(partition: &str) -> Result<()> {
     // actually uses; the legacy "boot" attribute is not required and
     // sgdisk `--set-flag` with a non-attribute name fails, so just refresh.
     if execute("which sgdisk").is_ok() {
-        let drive = if let Some((base, _num)) = partition.rsplit_once('p') {
-            // /dev/nvme0n1p1 and /dev/mmcblk0p1 both end in p<digits>.
-            if base.starts_with("/dev/nvme") || base.starts_with("/dev/mmcblk") {
-                base
-            } else {
-                partition.trim_end_matches(char::is_numeric)
-            }
-        } else {
-            partition.trim_end_matches(char::is_numeric)
-        };
+        let drive = disk_base_of(partition);
         execute(&format!("sgdisk --refresh {drive}"))?;
         info(&format!("Refreshed GPT partition table on {drive}"));
     } else {
@@ -2750,17 +2769,13 @@ fn install_bootloader(platform: &str, device: &str) -> Result<()> {
         info("Creating EFI boot entry for automatic booting...");
 
         // Extract device name without partition for efibootmgr
-        let efi_device = if device.contains("nvme") {
-            device.rsplit_once('p').map(|(d, _)| d).unwrap_or(device)
-        } else {
-            device.trim_end_matches(char::is_numeric)
-        };
+        let efi_device = disk_base_of(device);
 
         // Try to create EFI boot entry using efibootmgr
         let efi_args_primary = vec![
             "--create",
             "--disk",
-            efi_device,
+            efi_device.as_str(),
             "--part",
             "1",
             "--label",
@@ -2779,7 +2794,7 @@ fn install_bootloader(platform: &str, device: &str) -> Result<()> {
                 let efi_args_alt = vec![
                     "--create",
                     "--disk",
-                    efi_device,
+                    efi_device.as_str(),
                     "--part",
                     "1",
                     "--label",
@@ -3952,6 +3967,29 @@ async fn run_installer() -> Result<()> {
 #[cfg(test)]
 mod tests_main {
     use super::*;
+
+    #[test]
+    fn partition_device_name_covers_all_kernel_naming_schemes() {
+        // letter-suffixed disks: no separator
+        assert_eq!(partition_device_name("sda", 1), "/dev/sda1");
+        assert_eq!(partition_device_name("/dev/vda", 4), "/dev/vda4");
+        assert_eq!(partition_device_name("xvdb", 2), "/dev/xvdb2");
+        // digit-suffixed disks: kernel 'p' separator
+        assert_eq!(partition_device_name("nvme0n1", 1), "/dev/nvme0n1p1");
+        assert_eq!(partition_device_name("/dev/nvme1n1", 12), "/dev/nvme1n1p12");
+        assert_eq!(partition_device_name("mmcblk0", 2), "/dev/mmcblk0p2");
+    }
+
+    #[test]
+    fn disk_base_of_strips_partition_suffix() {
+        assert_eq!(disk_base_of("/dev/nvme0n1p1"), "/dev/nvme0n1");
+        assert_eq!(disk_base_of("/dev/nvme0n1p10"), "/dev/nvme0n1");
+        assert_eq!(disk_base_of("/dev/sda1"), "/dev/sda");
+        assert_eq!(disk_base_of("/dev/vda4"), "/dev/vda");
+        assert_eq!(disk_base_of("/dev/mmcblk0p1"), "/dev/mmcblk0");
+        // bare names work too
+        assert_eq!(disk_base_of("nvme0n1p1"), "/dev/nvme0n1");
+    }
 
     #[test]
     fn image_digest_is_checked_before_use() -> Result<()> {
