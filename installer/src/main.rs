@@ -3665,6 +3665,61 @@ fn with_failure_cleanup<T>(result: Result<T>, cleanup: impl FnOnce()) -> Result<
     }
 }
 
+/// Outcome of one confirmation attempt (pure, unit-testable).
+#[derive(Debug, PartialEq, Eq)]
+enum ConfirmOutcome {
+    Confirmed,
+    Retry(u32),
+    Exhausted,
+    Canceled,
+}
+
+fn confirm_step(drive: &str, input: &str, tries: u32) -> ConfirmOutcome {
+    if input == drive {
+        return ConfirmOutcome::Confirmed;
+    }
+    if input.eq_ignore_ascii_case("cancel") || input.eq_ignore_ascii_case("q") {
+        return ConfirmOutcome::Canceled;
+    }
+    if tries + 1 >= 3 {
+        ConfirmOutcome::Exhausted
+    } else {
+        ConfirmOutcome::Retry(tries + 1)
+    }
+}
+
+/// Interactive drive confirmation with retries. A mistyped confirmation must
+/// not end the program (field parity with the Arch installer, 2026-12-16):
+/// re-prompt up to 3 times; "cancel"/"q" and EOF abort cleanly. Returns only
+/// on an exact match — die!() otherwise. `read_line` mirrors
+/// std::io::Read::read_line so tests can inject input.
+fn confirm_drive_or_abort(
+    drive: &str,
+    mut read_line: impl FnMut(&mut String) -> std::io::Result<usize>,
+) {
+    let mut tries = 0u32;
+    loop {
+        println!("Type the drive path ({drive}) to continue, or \"cancel\" to abort:");
+        let mut input = String::new();
+        match read_line(&mut input) {
+            Ok(0) => die("Confirmation input closed; aborting before any changes."),
+            Err(e) => die(&format!("Could not read confirmation: {e}")),
+            Ok(_) => {}
+        }
+        match confirm_step(drive, input.trim(), tries) {
+            ConfirmOutcome::Confirmed => return,
+            ConfirmOutcome::Retry(n) => {
+                tries = n;
+                println!("mismatch — try again ({n}/3 used)");
+            }
+            ConfirmOutcome::Exhausted => {
+                die("3 confirmation mismatches; aborting before any changes.")
+            }
+            ConfirmOutcome::Canceled => die("Canceled by user — nothing was changed."),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     with_failure_cleanup(run_installer().await, cleanup_on_failure)
@@ -3852,16 +3907,27 @@ async fn run_installer() -> Result<()> {
     info("Done checking config");
 
     if interactive {
+        // Destructive tool: refuse to run on an installed system (parity
+        // with the Arch installer's live-media guard). Live roots are
+        // overlay/squashfs/ramfs/tmpfs.
+        if let Ok(out) = std::process::Command::new("findmnt")
+            .args(["-no", "FSTYPE", "/"])
+            .output()
+        {
+            let fst = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !fst.is_empty()
+                && !matches!(fst.as_str(), "overlay" | "squashfs" | "ramfs" | "tmpfs")
+            {
+                die(&format!(
+                    "regicide-installer: refusing to run on an installed system (root is {fst})"
+                ));
+            }
+        }
         warn(&format!(
             "Drive partitioning is about to start. After this process, drive {} will be erased.",
             config_parsed.drive
         ));
-        warn("Type the drive path to continue:");
-        let mut input = String::new();
-        io::stdin().read_line(&mut input)?;
-        if input.trim() != config_parsed.drive {
-            die("Drive confirmation did not match; aborting before any changes.");
-        }
+        confirm_drive_or_abort(&config_parsed.drive, |buf| io::stdin().read_line(buf));
     }
 
     info("Preflight: staging and verifying root image before partitioning");
@@ -3967,6 +4033,26 @@ async fn run_installer() -> Result<()> {
 #[cfg(test)]
 mod tests_main {
     use super::*;
+
+    #[test]
+    fn confirm_step_retries_mismatches_then_exhausts() {
+        use ConfirmOutcome::*;
+        assert_eq!(confirm_step("/dev/sda", "/dev/sda", 0), Confirmed);
+        assert_eq!(confirm_step("/dev/sda", "sda", 0), Retry(1));
+        assert_eq!(confirm_step("/dev/sda", "/dev/sda", 1), Confirmed);
+        assert_eq!(confirm_step("/dev/sda", "nope", 2), Exhausted);
+        assert_eq!(confirm_step("/dev/nvme0n1", "/dev/nvme0n1", 0), Confirmed);
+    }
+
+    #[test]
+    fn confirm_step_cancel_words_abort_cleanly() {
+        use ConfirmOutcome::*;
+        assert_eq!(confirm_step("/dev/sda", "cancel", 0), Canceled);
+        assert_eq!(confirm_step("/dev/sda", "CANCEL", 0), Canceled);
+        assert_eq!(confirm_step("/dev/sda", "q", 2), Canceled);
+        // empty input is a mismatch, not a cancel
+        assert_eq!(confirm_step("/dev/sda", "", 0), Retry(1));
+    }
 
     #[test]
     fn partition_device_name_covers_all_kernel_naming_schemes() {

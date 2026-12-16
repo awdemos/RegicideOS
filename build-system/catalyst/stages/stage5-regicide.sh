@@ -48,6 +48,53 @@ for pkg in "${REGICIDE_PACKAGES[@]}"; do
 done
 run_in_chroot emerge -q "${REGICIDE_PACKAGES[@]}"
 
+# --- installer launcher: VT2 model (parity with the Arch ISO) ---------------
+# COSMIC is Wayland — no userspace tool can guarantee window focus there.
+# The installer runs on its own VT and the launcher chvt's to it:
+# keyboard-first, mouse-free, and relaunchable any time via the Applications
+# entry ("Install RegicideOS").
+cat > "${ROOTFS}/etc/systemd/system/regicide-installer.service" << 'EOF'
+[Unit]
+Description=RegicideOS installer (live ISO, VT2)
+After=systemd-user-sessions.service
+
+[Service]
+Type=simple
+TTYPath=/dev/tty2
+StandardInput=tty
+StandardOutput=tty
+StandardError=inherit
+TTYReset=yes
+TTYVHangup=no
+ExecStart=/bin/bash -c 'set -o pipefail; /usr/bin/regicide-installer 2>&1 | tee /tmp/regicide-install.log'
+Restart=no
+EOF
+cat > "${ROOTFS}/usr/local/bin/regicide-launch" << 'EOF'
+#!/bin/bash
+# Hand the keyboard to the RegicideOS installer on its own VT (live media).
+# Safe to re-run: re-fronts the installer if it is already running.
+set -u
+if [[ "$(id -u)" == "0" ]]; then SUDO=""; else SUDO="sudo"; fi
+$SUDO systemctl stop getty@tty2.service 2>/dev/null || true
+$SUDO systemctl start regicide-installer.service 2>/dev/null || \
+    $SUDO sh -c 'exec setsid /usr/bin/regicide-installer </dev/tty2 >/dev/tty2 2>&1 &'
+sleep 1
+$SUDO chvt 2
+EOF
+chmod 0755 "${ROOTFS}/usr/local/bin/regicide-launch"
+cat > "${ROOTFS}/etc/xdg/autostart/regicide-installer.desktop" << 'EOF'
+[Desktop Entry]
+Type=Application
+Name=Install RegicideOS
+Comment=Guided installer for RegicideOS
+Exec=/usr/local/bin/regicide-launch
+Terminal=false
+StartupNotify=false
+EOF
+mkdir -p "${ROOTFS}/usr/share/applications"
+cp "${ROOTFS}/etc/xdg/autostart/regicide-installer.desktop" \
+   "${ROOTFS}/usr/share/applications/regicide-installer.desktop"
+
 # btrfs-assistant is optional: upstream 2.2 often fails with newer Qt6/gcc.
 if run_in_chroot emerge -q sys-fs/btrfs-assistant; then
     log_status "package" "sys-fs/btrfs-assistant"
