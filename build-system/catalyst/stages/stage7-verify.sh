@@ -342,6 +342,7 @@ for path in /etc/hosts /etc/fstab /etc/portage/make.conf; do
     full_path="${ROOTS_DIR}${path}"
     if [[ -f "${full_path}" ]]; then
         owner="$(rec_owner "${full_path}")"
+        owner="${owner//\//:}"
         mode="$(stat -c '%a' "${full_path}" 2>/dev/null || true)"
         if [[ "${owner}" == "1000:1000" ]]; then
             pass "${path} owned by regicide:regicide"
