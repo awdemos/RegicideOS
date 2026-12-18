@@ -4013,6 +4013,7 @@ async fn run_installer() -> Result<()> {
     println!();
     println!("{separator}");
     println!("🎉 REGICIDE OS INSTALLATION COMPLETED SUCCESSFULLY! 🎉");
+    println!("Copyright 2026 RegicideOS");
     println!("{separator}");
     println!();
     println!("✅ System has been installed on: {}", config_parsed.drive);
