@@ -102,6 +102,7 @@ rec_owner() {
                 sub(/^\.\//, "", check)
                 sub(/\/$/, "", check)
                 if (member == check) {
+                    gsub("/", ":", $2)
                     print $2
                     found = 1
                     exit
