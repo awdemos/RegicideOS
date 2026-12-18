@@ -75,6 +75,8 @@ pub fn print_banner() {
 
               🏰 A Rust-first, AI-powered Linux Distribution 🚀
                         Cosmic Desktop • BTRFS • Gentoo Base
+
+                    Copyright 2026 RegicideOS
     "#
     );
     println!("{}", Colours::ENDC);
