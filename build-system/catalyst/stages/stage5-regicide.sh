@@ -48,6 +48,28 @@ for pkg in "${REGICIDE_PACKAGES[@]}"; do
 done
 run_in_chroot emerge -q "${REGICIDE_PACKAGES[@]}"
 
+# --- RegicideOS fastfetch sigil (NIN-inspired, red) -------------------------
+# Generated at build time; the default user's fastfetch config points at it.
+GEN="$(cd "$(dirname "$0")/.." && pwd)/gen-fastfetch-logo.py"
+if command -v python3 >/dev/null 2>&1 && [[ -f "${GEN}" ]]; then
+    mkdir -p "${ROOTFS}/usr/share/fastfetch/logos"
+    if python3 "${GEN}" > "${ROOTFS}/usr/share/fastfetch/logos/regicideos.txt" 2>/dev/null \
+        && [[ -s "${ROOTFS}/usr/share/fastfetch/logos/regicideos.txt" ]]; then
+        if [[ -d "${ROOTFS}/home/regicide" ]]; then
+            mkdir -p "${ROOTFS}/home/regicide/.config/fastfetch"
+            cat > "${ROOTFS}/home/regicide/.config/fastfetch/config.jsonc" <<'CFGEOF'
+{
+  "logo": {
+    "source": "/usr/share/fastfetch/logos/regicideos.txt"
+  }
+}
+CFGEOF
+            chown -R 1000:1000 "${ROOTFS}/home/regicide/.config" 2>/dev/null || true
+        fi
+        log_status "package" "regicideos fastfetch sigil"
+    fi
+fi
+
 # --- installer launcher: VT2 model (parity with the Arch ISO) ---------------
 # COSMIC is Wayland — no userspace tool can guarantee window focus there.
 # The installer runs on its own VT and the launcher chvt's to it:
