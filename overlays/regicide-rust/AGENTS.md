@@ -12,6 +12,7 @@ overlays/regicide-rust/
 ├── profiles/                     # Overlay profiles and package masks
 ├── regicide-tools/
 │   ├── btrmind/                  # BtrMind AI agent ebuild
+│   ├── regicideos-code/          # Code-mode agent harness ebuild
 │   └── regicide-installer/       # OS installer ebuild
 ├── sys-apps/rust-utils/          # Coreutils-replacement utilities
 ├── sci-libs/candle-rs/           # ML inference library
