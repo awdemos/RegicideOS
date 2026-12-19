@@ -24,6 +24,7 @@ overlays/regicide-rust/
 | Task | Location | Notes |
 |------|----------|-------|
 | Add a RegicideOS tool package | `regicide-tools/<pkg>/` | Ebuild + metadata |
+| Build RegicideOS Code | `regicide-tools/regicideos-code/` | Pinned commit, Rust 1.99+, `regicideos` binary and optional cloud service |
 | Update Rust toolchain | `dev-lang/rust/` | Bumped alongside `profiles/` |
 | Change overlay precedence | `metadata/layout.conf` | `priority = 10`; gentoo master |
 | Add USE flags for AI tools | `regicide-tools/btrmind/` | `btrmind`, `systemd` |

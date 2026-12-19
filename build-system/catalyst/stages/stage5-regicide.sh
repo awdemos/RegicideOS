@@ -39,6 +39,7 @@ fi
 
 REGICIDE_PACKAGES=(
     regicide-tools/regicide-installer
+    regicide-tools/regicideos-code
     app-misc/fastfetch
 )
 
