@@ -9,7 +9,7 @@ DESCRIPTION="Code-mode agent harness with a sandboxed Monty runtime"
 HOMEPAGE="https://github.com/awdemos/regicideos-code"
 
 EGIT_REPO_URI="https://github.com/awdemos/regicideos-code.git"
-EGIT_COMMIT="fefdaf115c2c4da2e6279ef8c596d539100ac3ac"
+EGIT_COMMIT="0d4ec74223b93f026a011cb9286c07669d4549db"
 S="${WORKDIR}/${P}"
 
 LICENSE="MIT"
