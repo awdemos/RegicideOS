@@ -245,3 +245,20 @@ def test_spec_is_templated_for_both_inits():
     assert "INIT_SUFFIX" in build_sh and "GENTOO_PROFILE" in build_sh
     # build.sh must source common.sh rather than duplicating the profile map.
     assert "stages/common.sh" in build_sh
+
+
+def test_stage3_installs_openrc_package_for_openrc_init():
+    """The openrc seed ships sys-apps/openrc, but nothing emerged it.
+
+    stage4 wires runlevels and stage7 asserts the enabled services, so the
+    package must be emerge-managed for its init scripts and @ world entry to
+    survive a rebuild. Under systemd the slot is filled by base-profile systemd,
+    so the addition is guarded.
+    """
+    src = _read(CATALYST / "stages" / "stage3-base-a.sh")
+    assert "sys-apps/openrc" in src, "stage3 never installs sys-apps/openrc"
+    assert '${REGICIDE_INIT}" == "openrc"' in src, (
+        "the openrc package addition is not guarded by the init axis"
+    )
+    # The guard must precede the emerge call, or the package never lands.
+    assert src.index("sys-apps/openrc") < src.index("emerge -q")

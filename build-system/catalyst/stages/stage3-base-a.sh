@@ -30,6 +30,15 @@ PACKAGES=(
     sys-power/power-profiles-daemon
 )
 
+# Init system is a first-class axis (common.sh). The openrc seed already ships
+# sys-apps/openrc, but stage4's runlevel wiring and stage7's assertions need the
+# package to be emerge-managed so its init scripts and @ world entry survive a
+# rebuild; under systemd the same slot is filled by base-profile systemd.
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    PACKAGES+=(sys-apps/openrc)
+    log_status "init" "openrc: adding sys-apps/openrc to the base package set"
+fi
+
 for pkg in "${PACKAGES[@]}"; do
     echo "Installing ${pkg}..."
     log_status "package" "${pkg}"
