@@ -115,6 +115,34 @@ def test_stage4_branches_on_init_for_services():
     assert "regicide-deferred-flatpaks.service" not in openrc_branch.split("else", 1)[0]
 
 
+def test_stage4_openrc_relinks_init_to_openrc_init():
+    """The OpenRC seed's /usr/bin/init is sysvinit-tools, not OpenRC.
+
+    Verified against the official stage3-amd64-openrc autobuild: /usr/bin/init
+    is a 49064-byte sysvinit binary while /usr/sbin/openrc-init is a separate
+    22712-byte binary. Without the relink the image boots sysvinit and no
+    runlevel ever runs, which presents as a healthy boot with no services.
+    """
+    src = _read(STAGE4)
+    assert "ln -sf /usr/sbin/openrc-init /usr/bin/init" in src
+    assert "ln -sf /usr/sbin/openrc-init /usr/sbin/init" in src
+    # openrc-init reads the default runlevel from rc.conf; the seed leaves it
+    # commented out.
+    assert 'rc_default_runlevel="default"' in src
+    # A missing openrc-init must fail the build, not silently ship sysvinit.
+    branch = src.split("${REGICIDE_INIT}\" == \"openrc\"", 1)[1]
+    assert "ERROR: /usr/sbin/openrc-init missing" in branch
+
+
+def test_stage4_drops_seed_systemd_tmpfiles_runlevel_links():
+    """The seed links systemd-tmpfiles-setup* into boot/sysinit with no
+    matching init script. Left in place they make rc-status report failures on
+    a healthy system, which defeats the stage8 gate."""
+    src = _read(STAGE4)
+    assert "systemd-tmpfiles-setup-dev" in src
+    assert "-xtype l -delete" in src
+
+
 def test_stage4_openrc_branch_is_valid_shell():
     # The OpenRC init scripts are heredocs; a broken one fails at build time,
     # not at test time. Extract and syntax-check the generated scripts.

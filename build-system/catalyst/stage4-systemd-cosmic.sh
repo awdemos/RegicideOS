@@ -18,9 +18,25 @@ install_items+=" /etc/crypttab "
 EOF
 
 # Dracut's switch-root executes /sbin/init. In a merged-/usr layout the
-# real binary must live in /usr/bin. OpenRC ships its own /sbin/init
-# (openrc-init), so only the systemd seed needs the symlink created here.
-if [[ -x /usr/lib/systemd/systemd && ! -e /usr/bin/init ]]; then
+# real binary must live in /usr/bin.
+#
+# The OpenRC seed ships sysvinit-tools, whose /usr/bin/init is a real sysvinit
+# binary rather than OpenRC. Without an explicit relink here the image boots
+# sysvinit and never runs a single runlevel, which looks like a working boot
+# right up until no service ever starts. openrc-init reads the default runlevel
+# from rc.conf, so set that too instead of relying on its built-in fallback.
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    if [[ -x /usr/sbin/openrc-init ]]; then
+        ln -sf /usr/sbin/openrc-init /usr/bin/init
+        ln -sf /usr/sbin/openrc-init /usr/sbin/init
+    else
+        echo "ERROR: /usr/sbin/openrc-init missing; cannot make OpenRC the init" >&2
+        exit 1
+    fi
+    if ! grep -q '^rc_default_runlevel=' /etc/rc.conf 2>/dev/null; then
+        echo 'rc_default_runlevel="default"' >> /etc/rc.conf
+    fi
+elif [[ -x /usr/lib/systemd/systemd && ! -e /usr/bin/init ]]; then
     ln -sf /usr/lib/systemd/systemd /usr/bin/init
 fi
 
@@ -377,6 +393,14 @@ if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
     # runlevel that matches its systemd counterpart: boot-level for anything
     # needed before sysinit finishes, default for the rest.
     mkdir -p /etc/runlevels/boot /etc/runlevels/default
+
+    # The seed's boot and sysinit runlevels carry systemd-tmpfiles-setup links
+    # whose init scripts do not exist in an OpenRC world. OpenRC logs a missing
+    # service and continues, but the dangling links make rc-status report
+    # failures on a healthy system, which defeats the stage8 gate. Drop them.
+    for stale in systemd-tmpfiles-setup systemd-tmpfiles-setup-dev; do
+        find /etc/runlevels -name "${stale}" -xtype l -delete 2>/dev/null || true
+    done
 
     oc_enable() {
         # $1 = init script name, $2 = runlevel (boot|default)
