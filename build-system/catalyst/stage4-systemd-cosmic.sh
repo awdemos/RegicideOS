@@ -18,7 +18,8 @@ install_items+=" /etc/crypttab "
 EOF
 
 # Dracut's switch-root executes /sbin/init. In a merged-/usr layout the
-# real binary must live in /usr/bin.
+# real binary must live in /usr/bin. OpenRC ships its own /sbin/init
+# (openrc-init), so only the systemd seed needs the symlink created here.
 if [[ -x /usr/lib/systemd/systemd && ! -e /usr/bin/init ]]; then
     ln -sf /usr/lib/systemd/systemd /usr/bin/init
 fi
@@ -220,8 +221,13 @@ chmod 0644 /etc/ssh/ssh_host_*_key.pub
 KEYGENEOF
 chmod 0755 /usr/lib/regicide/regicide-ssh-keygen
 
-mkdir -p /usr/lib/systemd/system
-cat > /usr/lib/systemd/system/regicide-ssh-keygen.service <<'SVCEOF'
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC ships no systemd units; writing them into the image would only
+    # add dead files. The OpenRC branch below installs /etc/init.d scripts.
+    :
+else
+    mkdir -p /usr/lib/systemd/system
+    cat > /usr/lib/systemd/system/regicide-ssh-keygen.service <<'SVCEOF'
 [Unit]
 Description=RegicideOS first-boot SSH host key generator
 DefaultDependencies=no
@@ -239,13 +245,41 @@ StandardError=journal
 [Install]
 WantedBy=sockets.target
 SVCEOF
+fi
 
-mkdir -p /etc/systemd/system/sockets.target.wants
-ln -sf /usr/lib/systemd/system/sshd.socket /etc/systemd/system/sockets.target.wants/sshd.socket
-systemctl enable regicide-ssh-keygen.service || true
-# Ensure the standalone sshd.service does not start and bind port 22 in
-# parallel with socket activation.
-systemctl disable sshd.service 2>/dev/null || true
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC has no socket activation, so sshd must generate host keys before
+    # the first connection it accepts. A sysinit-level service runs before
+    # default-level sshd, which is the OpenRC equivalent of Before=sshd.socket.
+    mkdir -p /etc/init.d /etc/runlevels/sysinit
+    cat > /etc/init.d/regicide-ssh-keygen <<'OCEOF'
+#!/sbin/openrc-run
+# Generate SSH host keys on first boot, before sshd accepts connections.
+description="RegicideOS first-boot SSH host key generator"
+
+depend() {
+    before sshd
+    need localmount
+}
+
+start() {
+    /usr/lib/regicide/regicide-ssh-keygen
+    return 0
+}
+OCEOF
+    chmod 0755 /etc/init.d/regicide-ssh-keygen
+    ln -sf /etc/init.d/regicide-ssh-keygen /etc/runlevels/sysinit/regicide-ssh-keygen
+    # OpenRC's sshd init script regenerates keys itself when missing; the
+    # sysinit service above makes that deterministic instead of racy.
+    ln -sf /etc/init.d/sshd /etc/runlevels/default/sshd 2>/dev/null || true
+else
+    mkdir -p /etc/systemd/system/sockets.target.wants
+    ln -sf /usr/lib/systemd/system/sshd.socket /etc/systemd/system/sockets.target.wants/sshd.socket
+    systemctl enable regicide-ssh-keygen.service || true
+    # Ensure the standalone sshd.service does not start and bind port 22 in
+    # parallel with socket activation.
+    systemctl disable sshd.service 2>/dev/null || true
+fi
 
 chmod u+s /usr/bin/sudo /usr/bin/su /usr/bin/passwd /usr/bin/chfn /usr/bin/chsh /usr/bin/newgrp /usr/bin/mount /usr/bin/umount
 chmod u+s /usr/bin/newuidmap /usr/bin/newgidmap
@@ -338,41 +372,93 @@ event-sounds=false
 EOF
 dconf update 2>/dev/null || true
 
-systemctl enable bluetooth || true
-systemctl enable NetworkManager || true
-# Work around overlayfs whiteouts that can hide the NetworkManager unit in
-# /etc/systemd/system: ensure the wants symlink points directly at the unit
-# file in /usr/lib/systemd/system rather than a relative path through /etc.
-ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
-# Mask the initramfs-only NetworkManager units in the real system. They
-# claim the same D-Bus bus name as NetworkManager.service, which makes it
-# fail to load at boot ("Two services allocated for the same bus name
-# org.freedesktop.NetworkManager"). The initramfs gets its own copies
-# from dracut's network-manager module, so masking here is safe.
-for nm_unit in NetworkManager-initrd.service NetworkManager-config-initrd.service NetworkManager-wait-online-initrd.service; do
-    ln -sf /dev/null "/etc/systemd/system/${nm_unit}"
-done
-systemctl enable cups || true
-systemctl enable systemd-timesyncd || true
-if [[ "${REGICIDE_SKIP_COSMIC:-0}" != "1" ]]; then
-    systemctl enable cosmic-greeter || true
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC runlevels replace systemd targets. Each service is linked into the
+    # runlevel that matches its systemd counterpart: boot-level for anything
+    # needed before sysinit finishes, default for the rest.
+    mkdir -p /etc/runlevels/boot /etc/runlevels/default
+
+    oc_enable() {
+        # $1 = init script name, $2 = runlevel (boot|default)
+        local svc="$1" rl="$2"
+        if [[ -x "/etc/init.d/${svc}" || -f "/etc/init.d/${svc}" ]]; then
+            ln -sf "/etc/init.d/${svc}" "/etc/runlevels/${rl}/${svc}"
+        else
+            echo "WARNING: openrc service ${svc} not installed; skipping" >&2
+        fi
+    }
+
+    oc_enable bluetooth boot
+    oc_enable NetworkManager default
+    oc_enable cups default
+    oc_enable lvm2-monitor default
+    oc_enable qemu-guest-agent default
+    oc_enable spice-vdagentd default
+    oc_enable sshd default
+
+    # Time sync: chrony is the OpenRC-seed equivalent of systemd-timesyncd.
+    if [[ -f /etc/init.d/chronyd ]]; then
+        oc_enable chronyd default
+    else
+        echo "WARNING: chronyd init script missing; time sync not enabled" >&2
+    fi
+
+    # ZFS: the openrc seed ships zfs init scripts under the same names.
+    for zsvc in zfs zfs-import zmount; do
+        oc_enable "${zsvc}" boot
+    done
+
+    # COSMIC greeter: no systemd unit exists in this variant. The desktop is
+    # started by the display manager init script when present.
+    if [[ "${REGICIDE_SKIP_COSMIC:-0}" != "1" ]]; then
+        for dmsvc in cosmic-greeter greetd ly sddm; do
+            if [[ -f "/etc/init.d/${dmsvc}" ]]; then
+                oc_enable "${dmsvc}" default
+                break
+            fi
+        done
+    fi
+
+    # PipeWire: OpenRC has no user-target socket activation; wireplumber and
+    # the pipewire daemons are started per-session by the desktop's own
+    # autostart, so nothing to enable system-wide here.
+else
+    systemctl enable bluetooth || true
+    systemctl enable NetworkManager || true
+    # Work around overlayfs whiteouts that can hide the NetworkManager unit in
+    # /etc/systemd/system: ensure the wants symlink points directly at the unit
+    # file in /usr/lib/systemd/system rather than a relative path through /etc.
+    ln -sf /usr/lib/systemd/system/NetworkManager.service /etc/systemd/system/multi-user.target.wants/NetworkManager.service
+    # Mask the initramfs-only NetworkManager units in the real system. They
+    # claim the same D-Bus bus name as NetworkManager.service, which makes it
+    # fail to load at boot ("Two services allocated for the same bus name
+    # org.freedesktop.NetworkManager"). The initramfs gets its own copies
+    # from dracut's network-manager module, so masking here is safe.
+    for nm_unit in NetworkManager-initrd.service NetworkManager-config-initrd.service NetworkManager-wait-online-initrd.service; do
+        ln -sf /dev/null "/etc/systemd/system/${nm_unit}"
+    done
+    systemctl enable cups || true
+    systemctl enable systemd-timesyncd || true
+    if [[ "${REGICIDE_SKIP_COSMIC:-0}" != "1" ]]; then
+        systemctl enable cosmic-greeter || true
+    fi
+    systemctl enable lvm2-monitor || true
+    systemctl enable qemu-guest-agent || true
+    systemctl enable spice-vdagentd || true
+    systemctl enable zfs.target || true
+    systemctl enable zfs-import-cache || true
+    systemctl enable zfs-mount || true
+    systemctl enable zfs-import.target || true
+
+    systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service || true
+    systemctl enable pipewire.socket || true
+    systemctl enable pipewire-pulse.socket || true
+    systemctl enable wireplumber.service || true
+
+    # Use socket activation for sshd so host keys are generated before the
+    # first connection is accepted.
+    systemctl enable sshd.socket || true
 fi
-systemctl enable lvm2-monitor || true
-systemctl enable qemu-guest-agent || true
-systemctl enable spice-vdagentd || true
-systemctl enable zfs.target || true
-systemctl enable zfs-import-cache || true
-systemctl enable zfs-mount || true
-systemctl enable zfs-import.target || true
-
-systemctl --global enable pipewire.socket pipewire-pulse.socket wireplumber.service || true
-systemctl enable pipewire.socket || true
-systemctl enable pipewire-pulse.socket || true
-systemctl enable wireplumber.service || true
-
-# Use socket activation for sshd so host keys are generated before the
-# first connection is accepted.
-systemctl enable sshd.socket || true
 
 rm -f /boot/*.old
 # Gentoo kernels are installed as /boot/kernel-* or /boot/vmlinuz-*; create
@@ -415,7 +501,34 @@ done
 DEFEREOF
     chmod 0755 /usr/lib/regicide/install-deferred-flatpaks.sh
 
-    cat > /etc/systemd/system/regicide-deferred-flatpaks.service <<'SVCEOF'
+    if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+        # OpenRC equivalent of the deferred-flatpaks oneshot unit. The
+        # ConditionPathExists guard becomes an explicit check inside the script
+        # so repeated boots are no-ops.
+        cat > /etc/init.d/regicide-deferred-flatpaks <<'OCEOF'
+#!/sbin/openrc-run
+# Install deferred Flatpak applications on first boot.
+description="Install deferred Flatpak applications on first boot"
+
+depend() {
+    need net
+    after firewall
+}
+
+start() {
+    if [ -e /var/lib/regicide/deferred-flatpaks.done ]; then
+        einfo "deferred Flatpaks already installed"
+        return 0
+    fi
+    /usr/lib/regicide/install-deferred-flatpaks.sh
+    /usr/bin/touch /var/lib/regicide/deferred-flatpaks.done
+    return 0
+}
+OCEOF
+        chmod 0755 /etc/init.d/regicide-deferred-flatpaks
+        ln -sf /etc/init.d/regicide-deferred-flatpaks /etc/runlevels/default/regicide-deferred-flatpaks
+    else
+        cat > /etc/systemd/system/regicide-deferred-flatpaks.service <<'SVCEOF'
 [Unit]
 Description=Install deferred Flatpak applications on first boot
 After=network-online.target
@@ -431,7 +544,8 @@ ExecStartPost=/usr/bin/touch /var/lib/regicide/deferred-flatpaks.done
 [Install]
 WantedBy=multi-user.target
 SVCEOF
-    systemctl enable regicide-deferred-flatpaks.service || true
+        systemctl enable regicide-deferred-flatpaks.service || true
+    fi
 else
     for app in \
         com.protonvpn.www \
@@ -463,8 +577,36 @@ if [[ -d "${REGICIDE_UPDATE_SRC}/src/regicide_update" ]]; then
     install -d /usr/lib/regicide-update
     install -Dm755 "${REGICIDE_UPDATE_SRC}/build-system/catalyst/seed-overlays.sh" \
         /usr/lib/regicide-update/seed-overlays.sh
-    install -Dm644 "${REGICIDE_UPDATE_SRC}/data/regicide-rollback-apply.service" \
-        /etc/systemd/system/regicide-rollback-apply.service
+    if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+        # boot_revert must run before the overlay subvolumes are mounted, which
+        # in OpenRC means a boot-runlevel service that depends on nothing but
+        # dev-local. The systemd unit's ConditionPathExists guard (skip inside
+        # the initramfs, where python3 is absent) is reproduced explicitly.
+        cat > /etc/init.d/regicide-rollback-apply <<'OCEOF'
+#!/sbin/openrc-run
+# Apply a pending Regicide snapshot revert before overlay mounts.
+description="Apply pending Regicide snapshot revert before overlay mounts"
+
+depend() {
+    before modules
+    after dev-local
+}
+
+start() {
+    # python3 only exists in the real root; never run inside the initramfs.
+    if [ ! -x /usr/bin/python3 ]; then
+        return 0
+    fi
+    /usr/bin/python3 -m regicide_update.boot_revert || ewarn "boot_revert reported an error"
+    return 0
+}
+OCEOF
+        chmod 0755 /etc/init.d/regicide-rollback-apply
+        ln -sf /etc/init.d/regicide-rollback-apply /etc/runlevels/boot/regicide-rollback-apply
+    else
+        install -Dm644 "${REGICIDE_UPDATE_SRC}/data/regicide-rollback-apply.service" \
+            /etc/systemd/system/regicide-rollback-apply.service
+    fi
     cat > /usr/bin/regicide-update <<'CMDEOF'
 #!/bin/sh
 exec python3 -m regicide_update.cli_update "$@"
@@ -482,5 +624,7 @@ CMDEOF
 exec python3 -m regicide_update.boot_revert "$@"
 CMDEOF
     chmod 755 /usr/bin/regicide-update /usr/bin/regicide-rollback /usr/bin/regicide-image /usr/bin/regicide-boot-revert
-    systemctl enable regicide-rollback-apply.service || true
+    if [[ "${REGICIDE_INIT}" != "openrc" ]]; then
+        systemctl enable regicide-rollback-apply.service || true
+    fi
 fi

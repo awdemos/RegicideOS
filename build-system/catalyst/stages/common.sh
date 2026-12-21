@@ -15,18 +15,50 @@ OUTPUT_DIR="${REGICIDE_OUTPUT_DIR:-${OUTPUT_DIR:-${CATALYST_DIR}/output}}"
 # Target architecture for the rootfs. amd64 is the default; arm64 builds run
 # the same stages under qemu-user binfmt on an x86_64 host.
 REGICIDE_ARCH="${REGICIDE_ARCH:-amd64}"
+
+# Init system is a first-class build axis, not a post-build switch: systemd and
+# OpenRC produce separate stage3 seeds, separate Portage profiles, separate
+# artifacts, and separate runtime checks. Both are supported end to end.
+#   systemd -> stage3-amd64-systemd + profiles/default/linux/amd64/23.0/desktop/systemd
+#   openrc  -> stage3-amd64-openrc  + profiles/default/linux/amd64/23.0
+# Gentoo 23.0 dropped the desktop/systemd profile split, so the OpenRC seed's
+# own profile is the plain desktop profile; verified against the official
+# stage3-amd64-openrc autobuild (make.profile -> .../23.0, no systemd binary).
+REGICIDE_INIT="${REGICIDE_INIT:-systemd}"
+case "${REGICIDE_INIT}" in
+    systemd)
+        INIT_SUFFIX="systemd"
+        ;;
+    openrc)
+        INIT_SUFFIX="openrc"
+        ;;
+    *)
+        echo "ERROR: unsupported REGICIDE_INIT: ${REGICIDE_INIT} (expected systemd or openrc)" >&2
+        exit 1
+        ;;
+esac
+export REGICIDE_INIT INIT_SUFFIX
+
 case "${REGICIDE_ARCH}" in
     amd64)
         GENTOO_ARCH="amd64"
-        GENTOO_STAGE3_BASENAME="stage3-amd64-systemd"
-        GENTOO_PROFILE="default/linux/amd64/23.0/desktop/systemd"
+        GENTOO_STAGE3_BASENAME="stage3-amd64-${INIT_SUFFIX}"
+        if [[ "${REGICIDE_INIT}" == "systemd" ]]; then
+            GENTOO_PROFILE="default/linux/amd64/23.0/desktop/systemd"
+        else
+            GENTOO_PROFILE="default/linux/amd64/23.0"
+        fi
         GENTOO_KEYWORDS="~amd64"
         GENTOO_VIDEO_CARDS="video_cards_amdgpu video_cards_intel video_cards_nvidia video_cards_radeon video_cards_radeonsi video_cards_virgl video_cards_vmware"
         ;;
     arm64)
         GENTOO_ARCH="arm64"
-        GENTOO_STAGE3_BASENAME="stage3-arm64-systemd"
-        GENTOO_PROFILE="default/linux/arm64/23.0/desktop/systemd"
+        GENTOO_STAGE3_BASENAME="stage3-arm64-${INIT_SUFFIX}"
+        if [[ "${REGICIDE_INIT}" == "systemd" ]]; then
+            GENTOO_PROFILE="default/linux/arm64/23.0/desktop/systemd"
+        else
+            GENTOO_PROFILE="default/linux/arm64/23.0"
+        fi
         GENTOO_KEYWORDS="~arm64"
         GENTOO_VIDEO_CARDS="video_cards_virgl video_cards_vmware"
         ;;

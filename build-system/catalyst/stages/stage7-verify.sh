@@ -16,7 +16,7 @@ if [[ "${REGICIDE_HEADLESS}" != "1" ]]; then
     TARBALL_VARIANT="-cosmic"
 fi
 # REGICIDE_TARBALL pins the exact tarball to verify; see stage7-sbom.sh.
-TARBALL="${REGICIDE_TARBALL:-${OUTPUT_DIR}/stage4-${REGICIDE_ARCH}-systemd${TARBALL_VARIANT}.tar.xz}"
+TARBALL="${REGICIDE_TARBALL:-${OUTPUT_DIR}/stage4-${REGICIDE_ARCH}-${INIT_SUFFIX}${TARBALL_VARIANT}.tar.xz}"
 SQUASHFS="${OUTPUT_DIR}/regicide-cosmic.img"
 VERIFY_SCRATCH_DIR="${REGICIDE_VERIFY_DIR:-/var/tmp}"
 mkdir -p "${VERIFY_SCRATCH_DIR}"
@@ -173,33 +173,72 @@ if [[ "${REGICIDE_HEADLESS}" != "1" ]]; then
 fi
 
 # 5. Critical services are enabled.
-for svc in NetworkManager bluetooth pipewire sshd; do
-    svc_file=""
-    case "${svc}" in
-        cosmic-greeter)
-            svc_file="${ROOTS_DIR}/etc/systemd/system/display-manager.service"
-            ;;
-        bluetooth)
-            svc_file="${ROOTS_DIR}/etc/systemd/system/bluetooth.target.wants/${svc}.service"
-            ;;
-        pipewire)
-            svc_file="${ROOTS_DIR}/etc/systemd/user/sockets.target.wants/${svc}.socket"
-            ;;
-        sshd)
-            svc_file="${ROOTS_DIR}/etc/systemd/system/sockets.target.wants/sshd.socket"
-            ;;
-        *)
-            svc_file="${ROOTS_DIR}/etc/systemd/system/multi-user.target.wants/${svc}.service"
-            ;;
-    esac
-    if [[ -L "${svc_file}" ]]; then
-        pass "service ${svc} enabled"
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC enables services by runlevel symlink, not systemd wants symlinks.
+    # NetworkManager and sshd must be present; bluetooth/pipewire are
+    # best-effort because the OpenRC seed may not ship every init script.
+    for svc in NetworkManager sshd; do
+        rl_link="${ROOTS_DIR}/etc/runlevels/default/${svc}"
+        if [[ -e "${rl_link}" ]]; then
+            pass "openrc service ${svc} enabled in default runlevel"
+        else
+            fail "openrc service ${svc} not enabled in default runlevel"
+        fi
+    done
+    # The init system itself must be the OpenRC one, not a leftover systemd.
+    if [[ -x "${ROOTS_DIR}/sbin/openrc-init" ]]; then
+        pass "openrc-init present"
     else
-        fail "service ${svc} not enabled"
+        fail "openrc-init missing from /sbin"
     fi
-done
+    if [[ -e "${ROOTS_DIR}/usr/lib/systemd/systemd" ]]; then
+        fail "systemd binary present in an OpenRC image"
+    else
+        pass "no systemd binary in OpenRC image"
+    fi
+else
+    for svc in NetworkManager bluetooth pipewire sshd; do
+        svc_file=""
+        case "${svc}" in
+            cosmic-greeter)
+                svc_file="${ROOTS_DIR}/etc/systemd/system/display-manager.service"
+                ;;
+            bluetooth)
+                svc_file="${ROOTS_DIR}/etc/systemd/system/bluetooth.target.wants/${svc}.service"
+                ;;
+            pipewire)
+                svc_file="${ROOTS_DIR}/etc/systemd/user/sockets.target.wants/${svc}.socket"
+                ;;
+            sshd)
+                svc_file="${ROOTS_DIR}/etc/systemd/system/sockets.target.wants/sshd.socket"
+                ;;
+            *)
+                svc_file="${ROOTS_DIR}/etc/systemd/system/multi-user.target.wants/${svc}.service"
+                ;;
+        esac
+        if [[ -L "${svc_file}" ]]; then
+            pass "service ${svc} enabled"
+        else
+            fail "service ${svc} not enabled"
+        fi
+    done
+fi
 
-if [[ "${REGICIDE_HEADLESS}" != "1" ]]; then
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC: the display manager is whatever init script stage4 linked into
+    # the default runlevel; there is no display-manager.service to inspect.
+    dm_found=0
+    for dmsvc in cosmic-greeter greetd ly sddm; do
+        if [[ -e "${ROOTS_DIR}/etc/runlevels/default/${dmsvc}" ]]; then
+            pass "display manager ${dmsvc} enabled in default runlevel"
+            dm_found=1
+            break
+        fi
+    done
+    if [[ ${dm_found} -eq 0 && "${REGICIDE_HEADLESS}" != "1" ]]; then
+        fail "no display manager enabled in the default runlevel"
+    fi
+else
     if [[ -L "${ROOTS_DIR}/etc/systemd/system/display-manager.service" ]]; then
         dm_target="$(readlink "${ROOTS_DIR}/etc/systemd/system/display-manager.service" 2>/dev/null || true)"
         if [[ "${dm_target}" == *cosmic-greeter* ]]; then
@@ -212,22 +251,31 @@ if [[ "${REGICIDE_HEADLESS}" != "1" ]]; then
     fi
 fi
 
-if [[ -f "${ROOTS_DIR}/usr/lib/systemd/system/NetworkManager.service" ]]; then
-    pass "NetworkManager unit loadable"
-else
-    fail "NetworkManager unit not loadable"
-fi
-
-nm_wants="${ROOTS_DIR}/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
-if [[ -L "${nm_wants}" ]]; then
-    nm_target="$(readlink "${nm_wants}" 2>/dev/null || true)"
-    if [[ "${nm_target}" == /usr/lib/systemd/system/NetworkManager.service ]]; then
-        pass "NetworkManager wants symlink is absolute"
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC: NetworkManager is an init script, not a unit file.
+    if [[ -f "${ROOTS_DIR}/etc/init.d/NetworkManager" ]]; then
+        pass "NetworkManager init script present"
     else
-        fail "NetworkManager wants symlink points to ${nm_target}, expected /usr/lib/systemd/system/NetworkManager.service"
+        fail "NetworkManager init script missing"
     fi
 else
-    fail "NetworkManager not enabled in multi-user.target.wants"
+    if [[ -f "${ROOTS_DIR}/usr/lib/systemd/system/NetworkManager.service" ]]; then
+        pass "NetworkManager unit loadable"
+    else
+        fail "NetworkManager unit not loadable"
+    fi
+
+    nm_wants="${ROOTS_DIR}/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
+    if [[ -L "${nm_wants}" ]]; then
+        nm_target="$(readlink "${nm_wants}" 2>/dev/null || true)"
+        if [[ "${nm_target}" == /usr/lib/systemd/system/NetworkManager.service ]]; then
+            pass "NetworkManager wants symlink is absolute"
+        else
+            fail "NetworkManager wants symlink points to ${nm_target}, expected /usr/lib/systemd/system/NetworkManager.service"
+        fi
+    else
+        fail "NetworkManager not enabled in multi-user.target.wants"
+    fi
 fi
 
 # 6. Flatpak and Distrobox are present.
@@ -332,10 +380,18 @@ else
 fi
 
 # 15. Time sync enabled.
-if [[ -L "${ROOTS_DIR}/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" ]]; then
-    pass "systemd-timesyncd enabled"
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    if [[ -e "${ROOTS_DIR}/etc/runlevels/default/chronyd" ]]; then
+        pass "chronyd enabled in default runlevel"
+    else
+        fail "chronyd not enabled in default runlevel"
+    fi
 else
-    fail "systemd-timesyncd not enabled"
+    if [[ -L "${ROOTS_DIR}/etc/systemd/system/sysinit.target.wants/systemd-timesyncd.service" ]]; then
+        pass "systemd-timesyncd enabled"
+    else
+        fail "systemd-timesyncd not enabled"
+    fi
 fi
 
 # 16. Default user can edit key system files (immutable overlay usability).

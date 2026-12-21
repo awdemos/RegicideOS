@@ -3,6 +3,22 @@ set -euo pipefail
 
 CATALYST_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGICIDE_DIR="$(cd "${CATALYST_DIR}/../.." && pwd)"
+
+# Init system is a first-class axis here too: the Catalyst seed, spec name and
+# output tarball all follow it. Must match stages/common.sh.
+REGICIDE_INIT="${REGICIDE_INIT:-systemd}"
+case "${REGICIDE_INIT}" in
+    systemd) INIT_SUFFIX="systemd" ;;
+    openrc)  INIT_SUFFIX="openrc" ;;
+    *) echo "ERROR: unsupported REGICIDE_INIT: ${REGICIDE_INIT}" >&2; exit 1 ;;
+esac
+export REGICIDE_INIT INIT_SUFFIX
+
+# Single source of truth for the Gentoo profile and stage3 basename: sourcing
+# common.sh keeps build.sh and the Dagger stages from drifting apart.
+# shellcheck source=stages/common.sh
+source "${CATALYST_DIR}/stages/common.sh"
+
 SPEC="${CATALYST_DIR}/stage4-systemd-cosmic.spec"
 FSSCRIPT="${CATALYST_DIR}/stage4-systemd-cosmic.sh"
 
@@ -38,29 +54,30 @@ mkdir -p "${CATALYST_TMP}/config/stages"
 mkdir -p "${CATALYST_TMP}/builds/default"
 mkdir -p "${CATALYST_TMP}/tmp"
 
-SEED_TARBALL="${CATALYST_TMP}/builds/default/stage3-amd64-systemd.tar.xz"
-if [[ -d "${CATALYST_TMP}/builds/default/stage3-amd64-systemd" ]]; then
-    rm -rf "${CATALYST_TMP}/builds/default/stage3-amd64-systemd"
+SEED_BASENAME="stage3-amd64-${INIT_SUFFIX}"
+SEED_TARBALL="${CATALYST_TMP}/builds/default/${SEED_BASENAME}.tar.xz"
+if [[ -d "${CATALYST_TMP}/builds/default/${SEED_BASENAME}" ]]; then
+    rm -rf "${CATALYST_TMP}/builds/default/${SEED_BASENAME}"
 fi
-LEGACY_SEED_TARBALL="${CATALYST_TMP}/stage3-amd64-systemd.tar.xz"
+LEGACY_SEED_TARBALL="${CATALYST_TMP}/${SEED_BASENAME}.tar.xz"
 if [[ ! -f "${SEED_TARBALL}" && -f "${LEGACY_SEED_TARBALL}" ]]; then
     mv "${LEGACY_SEED_TARBALL}" "${SEED_TARBALL}"
 fi
 if [[ ! -f "${SEED_TARBALL}" ]]; then
-    echo "Downloading Gentoo stage3 seed..."
-    LATEST_URL="https://distfiles.gentoo.org/releases/amd64/autobuilds/current-stage3-amd64-systemd/latest-stage3-amd64-systemd.txt"
+    echo "Downloading Gentoo stage3 seed (${SEED_BASENAME})..."
+    LATEST_URL="https://distfiles.gentoo.org/releases/amd64/autobuilds/current-${SEED_BASENAME}/latest-${SEED_BASENAME}.txt"
     STAGE3_PATH="$(curl -fsSL "${LATEST_URL}" | awk '/\.tar\.xz/{print $1; exit}')"
     if [[ -z "${STAGE3_PATH}" ]]; then
         echo "ERROR: could not determine the stage3 download path" >&2
         exit 1
     fi
     curl -fL -o "${SEED_TARBALL}.tmp" \
-        "https://distfiles.gentoo.org/releases/amd64/autobuilds/current-stage3-amd64-systemd/${STAGE3_PATH}"
+        "https://distfiles.gentoo.org/releases/amd64/autobuilds/current-${SEED_BASENAME}/${STAGE3_PATH}"
     mv "${SEED_TARBALL}.tmp" "${SEED_TARBALL}"
 fi
 
-SEED_FIX_MARKER="${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed-v2"
-rm -f "${SEED_TARBALL}.permissions-fixed" "${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed"
+SEED_FIX_MARKER="${CATALYST_TMP}/${SEED_BASENAME}.permissions-fixed-v2"
+rm -f "${SEED_TARBALL}.permissions-fixed" "${CATALYST_TMP}/${SEED_BASENAME}.permissions-fixed"
 if [[ ! -f "${SEED_FIX_MARKER}" ]]; then
     SEED_FIX_DIR="${CATALYST_TMP}/seed-permissions"
     rm -rf "${SEED_FIX_DIR}"
@@ -113,6 +130,8 @@ fi
 sed -e "s|\[CATALYST_DIR\]|${CATALYST_DIR}/|g" \
     -e "s|\[SNAPSHOT_HASH\]|${SNAPSHOT_HASH}|g" \
     -e "s|\[NATIVE_ROOT_OVERLAY\]|${NATIVE_ROOT_OVERLAY}|g" \
+    -e "s|\[INIT_SUFFIX\]|${INIT_SUFFIX}|g" \
+    -e "s|\[GENTOO_PROFILE\]|${GENTOO_PROFILE}|g" \
     "${SPEC}" > "${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 
 SNAPSHOT="${CATALYST_TMP}/snapshots/gentoo-${SNAPSHOT_HASH}.sqfs"
@@ -133,4 +152,4 @@ echo "  Output: ${CATALYST_TMP}/builds/default/"
 
 catalyst -a -f "${CATALYST_TMP}/config/stages/stage4-systemd-cosmic.spec"
 
-TARBALL=$(ls -t "${CATALYST_TMP}/builds/default/"stage4-amd64-cosmic-systemd*.tar.xz 2>/dev/null | head -n1)
+TARBALL=$(ls -t "${CATALYST_TMP}/builds/default/"stage4-amd64-cosmic-${INIT_SUFFIX}*.tar.xz 2>/dev/null | head -n1)

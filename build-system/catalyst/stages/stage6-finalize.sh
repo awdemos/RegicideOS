@@ -46,7 +46,9 @@ TARBALL_VARIANT=""
 if [[ "${REGICIDE_HEADLESS}" != "1" ]]; then
     TARBALL_VARIANT="-cosmic"
 fi
-TARBALL_NAME="stage4-${REGICIDE_ARCH:-amd64}-systemd${TARBALL_VARIANT}.tar.xz"
+# Init system is part of the artifact name: systemd and OpenRC images are not
+# interchangeable, and stage7/stage8 pick their checks from this suffix.
+TARBALL_NAME="stage4-${REGICIDE_ARCH:-amd64}-${INIT_SUFFIX}${TARBALL_VARIANT}.tar.xz"
 log_status "tarball" "creating ${TARBALL_NAME}"
 mkdir -p "${OUTPUT_DIR}"
 OUTPUT_FILE="${OUTPUT_DIR}/${TARBALL_NAME}"

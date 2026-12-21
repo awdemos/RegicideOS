@@ -32,13 +32,35 @@ build-system/catalyst/
 ## WHERE TO LOOK
 | Task | Location | Notes |
 |------|----------|-------|
-| Add/remove stage4 packages | `stage4-systemd-cosmic.spec` | Profile `default/linux/amd64/23.0/desktop/systemd` |
+| Add/remove stage4 packages | `stage4-systemd-cosmic.spec` | Profile comes from `stages/common.sh` per `REGICIDE_INIT` |
 | Change post-build config | `stage4-systemd-cosmic.sh` | Shared by native Catalyst and stage6; root password unset, user setup, service enables, dracut |
+| Switch init system | `stages/common.sh` + `--init` | See INIT VARIANTS below |
 | Build the OS image | `build.sh` | Requires root + `dev-util/catalyst` on a Gentoo host |
 | Build a QCOW2 VM image | `build-vm-image.sh` | Boots stage4 in KVM to avoid loop-device limits |
 | Encrypted ROOTS image | `build-qemu-image.sh` | LUKS2 + custom `99regicide-crypt` dracut module |
 | CI/CD cacheable stages | `stages/*.sh` | Consumed by `../dagger_pipeline.py` |
 | COSMIC overlay QA | `cosmic-overlay/.github/workflows/qa-check.yml` | Runs `scripts/simple-qa-check.py` |
+
+## INIT VARIANTS
+OpenRC is a first-class init axis alongside systemd, selected by `REGICIDE_INIT`
+(env) or `--init` (dagger_pipeline.py). Both produce separate artifacts and are
+verified by the same stage chain; neither is a post-build switch.
+
+| | systemd (default) | openrc |
+|--|-------------------|--------|
+| stage3 seed | `stage3-amd64-systemd` | `stage3-amd64-openrc` |
+| Portage profile | `default/linux/amd64/23.0/desktop/systemd` | `default/linux/amd64/23.0` |
+| USE handling | profile default | `profile/use.mask` masks `-systemd` globally |
+| service enabling | `systemctl enable` + wants symlinks | `/etc/init.d` scripts + runlevel symlinks |
+| ssh host keys | `regicide-ssh-keygen.service` before `sshd.socket` | `regicide-ssh-keygen` in sysinit runlevel |
+| fstab options | `x-systemd.*` | plain options (OpenRC ignores `x-systemd.*`) |
+| artifact | `stage4-amd64-systemd-cosmic.tar.xz` | `stage4-amd64-openrc-cosmic.tar.xz` |
+
+- `stages/common.sh` is the single source of truth for profile and stage3
+  basename; `build.sh` sources it rather than duplicating the map.
+- `stage7-verify.sh` and `stage8-vm-test.sh` branch on `REGICIDE_INIT` for their
+  service assertions; the OpenRC branch must never call `systemctl`/`journalctl`.
+- `tests/iso/unit/test_openrc_variant.py` locks this plumbing (mutation-checked).
 
 ## CONVENTIONS
 - Build artifacts go to `output/`: `stage4-amd64-systemd-cosmic.tar.xz`, `regicide-cosmic.img`, `*.qcow2`.

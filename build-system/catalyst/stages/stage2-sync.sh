@@ -41,6 +41,25 @@ EMERGE_DEFAULT_OPTS="${EMERGE_OPTS}"
 GENTOO_MIRRORS="${GENTOO_MIRRORS:-https://distfiles.gentoo.org}"
 EOF
 
+# The OpenRC seed carries no systemd, so nothing may pull it back in. A single
+# -systemd dep would otherwise drag sys-apps/systemd (plus its tmpfiles,
+# journald and unit files) into the image and break the init switch at boot.
+# profile/use.mask is the authoritative place: it beats make.conf USE for every
+# package, including transitive deps and binpkg USE comparison.
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    mkdir -p "${ROOTFS}/etc/portage/profile" "${ROOTFS}/etc/portage/package.use"
+    cat > "${ROOTFS}/etc/portage/profile/use.mask" << 'EOF'
+# OpenRC variant: never enable the systemd USE flag.
+-systemd
+EOF
+    cat > "${ROOTFS}/etc/portage/package.use/regicide-no-systemd" << 'EOF'
+# OpenRC is the supported init for this variant; keep systemd out of the
+# dependency graph entirely.
+*/* -systemd
+EOF
+    log_status "init" "openrc: systemd USE flag masked globally"
+fi
+
 cat > "${ROOTFS}/etc/portage/package.use/tiff-libwebp" << 'EOF'
 media-libs/tiff -webp
 media-libs/libwebp -tiff

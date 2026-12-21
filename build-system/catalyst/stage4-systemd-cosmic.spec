@@ -1,10 +1,10 @@
 subarch: amd64
 target: stage4
-version_stamp: cosmic-systemd
+version_stamp: cosmic-[INIT_SUFFIX]
 rel_type: default
-profile: default/linux/amd64/23.0/desktop/systemd
+profile: [GENTOO_PROFILE]
 snapshot_treeish: [SNAPSHOT_HASH]
-source_subpath: default/stage3-amd64-systemd
+source_subpath: default/stage3-amd64-[INIT_SUFFIX]
 compression_mode: pixz
 portage_confdir: /var/tmp/catalyst/config/stages
 portage_prefix: releng

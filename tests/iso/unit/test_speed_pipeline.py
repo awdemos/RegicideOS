@@ -262,7 +262,9 @@ def test_regicide_installer_uses_configured_cargo_target_directory():
 
 def test_native_catalyst_glob_matches_generated_stage4_name():
     build = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
-    assert '"${CATALYST_TMP}/builds/default/"stage4-amd64-cosmic-systemd*.tar.xz' in build
+    # The glob must follow the init axis, or an OpenRC build produces an
+    # artifact the wrapper never finds.
+    assert '"${CATALYST_TMP}/builds/default/"stage4-amd64-cosmic-${INIT_SUFFIX}*.tar.xz' in build
 
 
 def _load_dagger_pipeline():
@@ -398,9 +400,11 @@ def test_arm64_uses_speed_profile_and_arch_specific_cache(tmp_path):
     assert performance.tar_compression_environment(profile) == {"XZ_OPT": "-T7 -1"}
     assert archive.name == "regicide-binpkgs-arm64.tar"
     assert manifest.name == "regicide-binpkgs-arm64.manifest"
-    assert '"arm64": "gentoo/stage3:arm64-desktop-systemd"' in inspect.getsource(
-        pipeline.build_cosmic
-    )
+    # The container tag is now keyed by (arch, init); both init systems must
+    # have an arm64 entry or the OpenRC arm64 build has no base image.
+    cosmic_src = inspect.getsource(pipeline.build_cosmic)
+    assert '("arm64", "systemd"): "gentoo/stage3:arm64-desktop-systemd"' in cosmic_src
+    assert '("arm64", "openrc"): "gentoo/stage3:arm64-desktop-openrc"' in cosmic_src
     assert 'else "regicide-arm64-binpkgs-v5"' in inspect.getsource(pipeline.main)
     assert "rootfs_container" in inspect.signature(pipeline.build_live_iso).parameters
     assert "GRUB_PLATFORMS=arm64-efi" in inspect.getsource(pipeline.build_live_iso)
@@ -418,11 +422,15 @@ def test_arm64_vm_builder_uses_speed_first_squashfs():
 
 def test_native_catalyst_build_prepares_stage3_seed():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
-    assert 'SEED_TARBALL="${CATALYST_TMP}/builds/default/stage3-amd64-systemd.tar.xz"' in source
-    assert "latest-stage3-amd64-systemd.txt" in source
+    # Seed naming follows the init axis; common.sh owns the basename so the
+    # native and Dagger paths cannot drift apart.
+    assert 'SEED_BASENAME="stage3-amd64-${INIT_SUFFIX}"' in source
+    assert 'SEED_TARBALL="${CATALYST_TMP}/builds/default/${SEED_BASENAME}.tar.xz"' in source
+    assert "latest-${SEED_BASENAME}.txt" in source
     assert 'if [[ ! -f "${SEED_TARBALL}" ]]; then' in source
     assert 'tar -C "${SEED_DIR}"' not in source
-    assert 'rm -rf "${CATALYST_TMP}/builds/default/stage3-amd64-systemd"' in source
+    assert 'rm -rf "${CATALYST_TMP}/builds/default/${SEED_BASENAME}"' in source
+    assert "stages/common.sh" in source
 
 
 def test_native_catalyst_build_prepares_snapshot():
@@ -458,7 +466,7 @@ def test_native_catalyst_seed_allows_portage_access():
     source = (ROOT / "build-system" / "catalyst" / "build.sh").read_text()
     assert 'chmod 0755 "${SEED_FIX_DIR}/etc" "${SEED_FIX_DIR}/etc/portage"' in source
     assert 'chmod 1777 "${SEED_FIX_DIR}/tmp"' in source
-    assert 'SEED_FIX_MARKER="${CATALYST_TMP}/stage3-amd64-systemd.permissions-fixed-v2"' in source
+    assert 'SEED_FIX_MARKER="${CATALYST_TMP}/${SEED_BASENAME}.permissions-fixed-v2"' in source
     assert 'rm -f "${SEED_TARBALL}.permissions-fixed"' in source
 
 

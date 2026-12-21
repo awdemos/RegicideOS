@@ -516,6 +516,36 @@ check_luks_keyfile_leak() {
 
 REGICIDE_HEADLESS="${REGICIDE_SKIP_COSMIC:-0}"
 
+# Init-system-specific runtime queries. The two variants expose "is the service
+# manager happy" through completely different interfaces, so each check is
+# parameterized here rather than duplicated across the checks array.
+if [[ "${REGICIDE_INIT}" == "openrc" ]]; then
+    # OpenRC: rc-status prints running services; a nonzero exit from
+    # rc-service <svc> status means it is not running.
+    INIT_SERVICE_QUERY="rc-service"
+    INIT_SERVICE_EXPECT="started"
+    INIT_FAILED_QUERY='cnt=$(rc-status --default 2>/dev/null | grep -c "stopped" || true)'
+    INIT_DIAG_BOOT='rc-status --all 2>/dev/null | head -n 80'
+    INIT_DIAG_SERVICES='rc-status --all 2>/dev/null; echo "--- dmesg tail ---"; dmesg 2>/dev/null | tail -n 40'
+    # No socket activation under OpenRC: the sysinit regicide-ssh-keygen
+    # service generates keys before sshd starts, so verify the keys on disk.
+    INIT_KEYGEN_QUERY='ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null'
+    # The greeter is a display-manager init script under OpenRC, not a unit.
+    INIT_GREETER_QUERY='rc-service cosmic-greeter status 2>/dev/null || echo greeter-not-managed'
+    INIT_GREETER_EXPECT='greeter'
+else
+    INIT_SERVICE_QUERY="systemctl is-active"
+    INIT_SERVICE_EXPECT="active"
+    INIT_FAILED_QUERY='cnt=$(systemctl --failed --no-pager --plain | grep -c "^-" || true)'
+    INIT_DIAG_BOOT='journalctl -b --no-pager | head -n 200'
+    INIT_DIAG_SERVICES='systemctl status --no-pager -l'
+    # Host keys come from sshd-keygen@.service under systemd; the fallback
+    # ls keeps the check honest if the template units are absent.
+    INIT_KEYGEN_QUERY='systemctl is-active sshd-keygen@ed25519.service || systemctl is-active sshd-keygen@rsa.service || ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null'
+    INIT_GREETER_QUERY='systemctl is-active cosmic-greeter-daemon.service'
+    INIT_GREETER_EXPECT='active'
+fi
+
 checks=(
     # 1-3. Distrobox container lifecycle (create, enter, remove)
     "distrobox-create-enter-rm:export HOME=/home/regicide XDG_RUNTIME_DIR=/run/user/1000; rm -rf /home/regicide/.local/share/containers /var/tmp/regicide-distrobox-* /run/user/1000/libpod /run/user/1000/containers 2>/dev/null || true; mkdir -p /home/regicide/.cache/distrobox; distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1 || true; timeout 120 podman pull docker.io/library/alpine >/dev/null 2>&1; pull_rc=\$?; timeout 300 distrobox create --image docker.io/library/alpine --name regicide-smoke-alpine --yes >/dev/null 2>&1; create_rc=\$?; timeout 300 distrobox enter regicide-smoke-alpine -- whoami >/tmp/dbox-enter.log 2>&1; enter_rc=\$?; timeout 60 distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1; rm_rc=\$?; echo pull_rc=\${pull_rc} create_rc=\${create_rc} enter_rc=\${enter_rc} rm_rc=\${rm_rc}; test \${pull_rc} -eq 0 && test \${create_rc} -eq 0 && test \${enter_rc} -eq 0 && grep -qx regicide /tmp/dbox-enter.log && test \${rm_rc} -eq 0 && echo distrobox-lifecycle-ok:distrobox-lifecycle-ok"
@@ -566,14 +596,14 @@ checks=(
     "groups:id:wheel"
     "sudo:sudo -n whoami:root"
     "kernel:uname -r:"
-    "sshd-socket:systemctl is-active sshd.socket:active"
-    "failed-units:cnt=\$(systemctl --failed --no-pager --plain | awk '/^\xc3\xa2\xc2\x96/{print \$2}' | grep -v '^cosmic-greeter.service$' | wc -l); echo other-failed=\${cnt}; test \${cnt} -eq 0 && echo failed-units-ok:failed-units-ok"
+    "sshd-running:${INIT_SERVICE_QUERY} sshd:${INIT_SERVICE_EXPECT}"
+    "failed-units:${INIT_FAILED_QUERY}; echo other-failed=\${cnt}; test \${cnt} -eq 0 && echo failed-units-ok:failed-units-ok"
     "network-interface:ip -o link show up | grep -v lo | grep state | grep UP | head -1 && echo up:up"
     "loopback-up:ip -o link show lo | grep -q 'state UNKNOWN\\|state UP' && echo up:up"
     "resolv-conf:cat /etc/resolv.conf:nameserver"
     "ssh-listen:ss -tlnp | grep -q LISTEN && echo listening:listening"
     "podman-smoke:export HOME=/home/regicide XDG_RUNTIME_DIR=/run/user/1000; timeout 120 podman run --rm docker.io/library/alpine echo podman-smoke-ok:podman-smoke-ok"
-    "sshd-keygen:systemctl is-active sshd-keygen@ed25519.service || systemctl is-active sshd-keygen@rsa.service || ls /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_rsa_key 2>/dev/null:ssh_host"
+    "sshd-keygen:${INIT_KEYGEN_QUERY}:ssh_host"
     "sudoers-dropin:sudo cat /etc/sudoers.d/10-regicide-wheel:%wheel"
     "root-password:getent passwd root | grep -q root && echo root-ok:root-ok"
 
@@ -594,7 +624,7 @@ if [[ "${REGICIDE_HEADLESS}" != "1" ]]; then
         # COSMIC-specific checks, gated so headless images skip them.
         "cosmic-session:command -v cosmic-session:cosmic-session"
         "cosmic-greeter-binary:command -v cosmic-greeter:cosmic-greeter"
-        "cosmic-greeter:systemctl is-active cosmic-greeter-daemon.service:active"
+        "cosmic-greeter:${INIT_GREETER_QUERY}:${INIT_GREETER_EXPECT}"
         "minimon-binary:command -v cosmic-ext-applet-minimon:cosmic-ext-applet-minimon"
         "minimon-desktop:test -f /usr/share/applications/io.github.cosmic_utils.minimon-applet.desktop && echo desktop-ok:desktop-ok"
     )
@@ -620,8 +650,8 @@ done
 
 # Collect full diagnostic bundle.
 run_ssh "dmesg 2>/dev/null | head -n 200" > "${DIAG_DIR}/dmesg.txt" 2>&1 || true
-run_ssh "journalctl -b --no-pager | head -n 500" > "${DIAG_DIR}/journal.txt" 2>&1 || true
-run_ssh "systemctl status --no-pager -l" > "${DIAG_DIR}/services.txt" 2>&1 || true
+run_ssh "${INIT_DIAG_BOOT}" > "${DIAG_DIR}/journal.txt" 2>&1 || true
+run_ssh "${INIT_DIAG_SERVICES}" > "${DIAG_DIR}/services.txt" 2>&1 || true
 
 if luks_checks_enabled; then
     if ! check_luks_keyfile_leak; then

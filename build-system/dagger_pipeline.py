@@ -114,7 +114,7 @@ def _check_container_runtime() -> None:
 async def build_cosmic(
     client: dagger.Client,
     arch: str = "amd64",
-    variant: str = "systemd",
+    init: str = "systemd",
     profile: performance.PerformanceProfile | None = None,
     cache_archive: Path | None = None,
 ) -> dagger.Container:
@@ -122,12 +122,22 @@ async def build_cosmic(
 
     arch may be "amd64" (native x86_64) or "arm64" (aarch64, executed under
     qemu-user binfmt on an x86_64 host).
+
+    init selects the init system and is a first-class axis: "systemd" and
+    "openrc" produce different stage3 seeds, Portage profiles and artifacts.
     """
+    if init not in ("systemd", "openrc"):
+        raise ValueError(f"unsupported init system: {init!r} (expected systemd or openrc)")
     profile = profile or performance.PerformanceProfile.from_environment()
+    # The build container is a Gentoo stage3 for the *host* tooling; it must
+    # carry the same init the image is being built for so the stage scripts
+    # never see a mismatched rootfs.
     image_tag = {
-        "amd64": "gentoo/stage3:amd64-systemd",
-        "arm64": "gentoo/stage3:arm64-desktop-systemd",
-    }[arch]
+        ("amd64", "systemd"): "gentoo/stage3:amd64-systemd",
+        ("amd64", "openrc"): "gentoo/stage3:amd64-openrc",
+        ("arm64", "systemd"): "gentoo/stage3:arm64-desktop-systemd",
+        ("arm64", "openrc"): "gentoo/stage3:arm64-desktop-openrc",
+    }[(arch, init)]
     # Cache volume names are arch-specific so amd64 and arm64 content never mix.
     vol = (lambda name: name) if arch == "amd64" else (lambda name: f"regicide-arm64-{name.removeprefix('regicide-')}")
 
@@ -159,6 +169,7 @@ async def build_cosmic(
         client.container()
         .from_(image_tag)
         .with_env_variable("REGICIDE_ARCH", arch)
+        .with_env_variable("REGICIDE_INIT", init)
         .with_env_variable("REGICIDE_BUILD_JOBS", str(profile.build_jobs))
         .with_env_variable("REGICIDE_HOST_PORTAGE_TREE", "/var/db/repos/gentoo")
         .with_env_variable("REGICIDE_PORTAGE_SYNCED", "1")
@@ -365,7 +376,7 @@ async def build_cosmic(
                 .without_mount("/cache/binpkgs")
             )
 
-    tarball_name = f"stage4-{arch}-systemd-cosmic.tar.xz"
+    tarball_name = f"stage4-{arch}-{init}-cosmic.tar.xz"
     build = build.with_exec([
         "mkdir", "-p", f"{catalyst_path}/output",
     ]).with_exec([
@@ -774,6 +785,7 @@ async def build_qcow2_locally(
     disk_size: str,
     encrypt: bool,
     arch: str = "amd64",
+    init: str = "systemd",
     passphrase_file: Path | None = None,
     memorable: bool = False,
     otp_style: bool = False,
@@ -788,6 +800,10 @@ async def build_qcow2_locally(
     script = Path(__file__).parent / "catalyst" / "build-vm-image.sh"
     env = os.environ.copy()
     env["REGICIDE_ARCH"] = arch
+    # The image builder must know which init the rootfs carries: it decides
+    # whether to create a systemd /usr/bin/init symlink and which fstab mount
+    # options to emit.
+    env["REGICIDE_INIT"] = init
     if not script.exists():
         raise FileNotFoundError(f"VM image builder script not found: {script}")
 
@@ -959,6 +975,15 @@ async def main() -> None:
         help="Target architecture (arm64 builds run under qemu-user binfmt)",
     )
     parser.add_argument(
+        "--init",
+        choices=["systemd", "openrc"],
+        default="systemd",
+        help=(
+            "Init system for the image (first-class axis; selects the stage3 seed, "
+            "Portage profile, artifact name, and runtime checks)"
+        ),
+    )
+    parser.add_argument(
         "--plain",
         action="store_true",
         help="Use plain Dagger progress output (useful for logs and CI)",
@@ -1071,10 +1096,10 @@ async def main() -> None:
             "WARNING: DAGGER_CLOUD_TOKEN is not set; Dagger Cloud traces will not be sent.",
             file=sys.stderr,
         )
-    # The stage scripts name the tarball stage4-<arch>-systemd[-cosmic].tar.xz;
+    # The stage scripts name the tarball stage4-<arch>-<init>[-cosmic].tar.xz;
     # compute the same name here so COSMIC and headless builds both line up.
     tarball_variant = "" if os.environ.get("REGICIDE_SKIP_COSMIC", "0") == "1" else "-cosmic"
-    tarball_name = f"stage4-{args.arch}-systemd{tarball_variant}.tar.xz"
+    tarball_name = f"stage4-{args.arch}-{args.init}{tarball_variant}.tar.xz"
     out_dir = Path("build-system/catalyst/output")
     metrics = performance.BuildMetrics(
         profile, out_dir / "regicide-build-metrics.json"
@@ -1092,6 +1117,7 @@ async def main() -> None:
                 build_container = await build_cosmic(
                     client,
                     arch=args.arch,
+                    init=args.init,
                     profile=profile,
                     cache_archive=cache_import,
                 )
@@ -1257,7 +1283,9 @@ async def main() -> None:
 
         if args.run_vm_test:
             print("Building unencrypted QCOW2 for post-install VM test...")
-            qcow2_path = Path("build-system/catalyst/output/regicide-cosmic-vm-test.qcow2").resolve()
+            qcow2_path = Path(
+                f"build-system/catalyst/output/regicide-cosmic-{args.init}-vm-test.qcow2"
+            ).resolve()
             with metrics.stage("qcow2-vm-test"):
                 await build_qcow2_locally(
                 tarball_path=tarball_path,
@@ -1265,12 +1293,16 @@ async def main() -> None:
                 disk_size=args.qcow2_size,
                 encrypt=False,
                 arch=args.arch,
+                init=args.init,
                 squashfs_path=squashfs_path,
             )
             print("Running stage8 post-install VM test...")
+            env = os.environ.copy()
+            env["REGICIDE_INIT"] = args.init
             subprocess.run(
                 ["./build-system/catalyst/stages/stage8-vm-test.sh", str(qcow2_path)],
                 check=True,
+                env=env,
             )
 
         # Sign only after every artifact-consuming step above has succeeded, so
