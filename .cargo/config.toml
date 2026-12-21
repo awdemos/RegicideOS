@@ -1,6 +1,6 @@
 # managed-by: awdemos-cargo-target-provision
 [build]
-# Repo-relative target dir. The previous absolute path "/.cargo-targets/..." is
+# Repo-relative target dir. The previous absolute path "/var/home/a/.cargo-targets/..." is
 # read-only on hosts without a provisioned root directory, which broke every
 # cargo invocation (build/test/clippy) out of the box.
 target-dir = ".cargo-targets/target"
