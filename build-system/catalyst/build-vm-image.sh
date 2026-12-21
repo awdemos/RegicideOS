@@ -455,6 +455,35 @@ INITRD_STAGING="${WORK_DIR}/initrd-staging"
 
 cp "${INITRD}" "${WORK_DIR}/initrd.orig"
 /usr/lib/dracut/skipcpio "${WORK_DIR}/initrd.orig" > "${MAIN_INITRD}"
+# dracut's skipcpio strips only the leading early-cpio (microcode) and stops at the
+# first TRAILER.  Some initramfs images concatenate more than one plain cpio (e.g. a
+# keymap/consolefont archive) before the compressed main archive, so skipcpio can hand
+# back a plain cpio with no /init instead of the compressed payload.  In that case the
+# zstd/gzip/xz decompression below fails.  Recover by scanning for the first embedded
+# compression stream and decompressing from there.
+if ! { zstd -t "${MAIN_INITRD}" 2>/dev/null || gzip -t "${MAIN_INITRD}" 2>/dev/null || xz -t "${MAIN_INITRD}" 2>/dev/null; }; then
+    recovered="${WORK_DIR}/main-initrd-recovered"
+    if python3 - "${MAIN_INITRD}" "${recovered}" <<'PYEOF'
+import sys
+src, dst = sys.argv[1], sys.argv[2]
+magics = (b"\x28\xb5\x2f\xfd", b"\x1f\x8b", b"\xfd7zXZ\x00", b"BZh")
+with open(src, "rb") as f:
+    data = f.read()
+for m in magics:
+    i = data.find(m)
+    if i != -1:
+        with open(dst, "wb") as out:
+            out.write(data[i:])
+        sys.exit(0)
+sys.exit(1)
+PYEOF
+    then
+        echo "skipcpio returned a non-compressed payload; recovered embedded compression stream."
+        mv "${recovered}" "${MAIN_INITRD}"
+    else
+        echo "Warning: could not locate an embedded compression stream; using skipcpio output as-is."
+    fi
+fi
 if zstd -d "${MAIN_INITRD}" -o "${MAIN_INITRD_CPIO}" 2>/dev/null; then
     :
 elif gzip -d -c "${MAIN_INITRD}" > "${MAIN_INITRD_CPIO}" 2>/dev/null; then

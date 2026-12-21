@@ -890,6 +890,13 @@ GRUBEOF
 mkdir -p "${MOUNT_DIR}/boot/efi/EFI/fedora"
 cp "${MOUNT_DIR}/boot/efi/grub/grub.cfg" "${MOUNT_DIR}/boot/efi/EFI/fedora/grub.cfg"
 
+# grub-install --removable compiles GRUB's config prefix to (ESP)/boot/grub, so
+# firmware boot looks for ESP/boot/grub/grub.cfg.  Without this copy GRUB finds
+# no configuration and drops to the grub> prompt instead of booting (observed
+# 2026-12-20 with the QCOW2 VM test).  Keep both locations in sync.
+mkdir -p "${MOUNT_DIR}/boot/efi/boot/grub"
+cp "${MOUNT_DIR}/boot/efi/grub/grub.cfg" "${MOUNT_DIR}/boot/efi/boot/grub/grub.cfg"
+
 echo "Verifying EFI System Partition contents..."
 EFI_BOOT_FILE="${MOUNT_DIR}/boot/efi/EFI/BOOT/BOOTX64.EFI"
 GRUBX64_FILE="${MOUNT_DIR}/boot/efi/EFI/grub/grubx64.efi"

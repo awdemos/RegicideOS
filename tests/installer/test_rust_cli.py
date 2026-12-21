@@ -195,13 +195,26 @@ class TestSafetyRequirements(unittest.TestCase):
 
     def test_typed_drive_confirmation_before_partitioning(self):
         """Interactive runs require typing the drive path before any
-        destructive operation begins."""
+        destructive operation begins.
+
+        The confirmation is a retry loop (eed4ed9a, 2026-12-16): a mistyped
+        drive path re-prompts up to 3 times instead of aborting, and only an
+        exact match (or cancel/EOF) proceeds.  The safety invariant this test
+        guards is unchanged: confirmation must happen before partitioning.
+        """
         main_rs = self.MAIN_RS.read_text()
 
-        self.assertIn("Type the drive path to continue", main_rs)
-        self.assertIn("Drive confirmation did not match", main_rs)
+        self.assertIn("Type the drive path", main_rs)
+        self.assertIn("aborting before any changes", main_rs)
+        # The retry loop must exist and be wired into the main flow.
+        self.assertIn("fn confirm_drive_or_abort", main_rs)
+        self.assertGreater(
+            main_rs.find("confirm_drive_or_abort(&config_parsed.drive"),
+            0,
+            "drive confirmation must be invoked in the main flow",
+        )
         self.assertLess(
-            main_rs.find("Drive confirmation did not match"),
+            main_rs.find("confirm_drive_or_abort(&config_parsed.drive"),
             main_rs.find("partition_drive(&config_parsed.drive"),
             "user confirmation must happen before partitioning",
         )

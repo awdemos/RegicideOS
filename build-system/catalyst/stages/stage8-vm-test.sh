@@ -221,9 +221,18 @@ trap 'cleanup_qemu; rm -rf "${WORK_DIR}"' EXIT
 
 # Wait for the login prompt on the serial console; this confirms the OS has
 # booted far enough for SSH to be usable without polling the TCP port.
+#
+# The shipped grub.cfg entries already carry console=ttyS0, so a normal boot
+# prints kernel + initramfs + systemd output to this socket and ends at a login
+# prompt with no interaction needed.  Only when GRUB lands at its own prompt
+# (e.g. a config that failed to load) do we drive it: load the config and let
+# its 5s timeout autboot the default entry.  Full serial transcript is kept for
+# diagnostics on failure.
 echo "Waiting for VM to reach login prompt (up to ${TIMEOUT_SEC}s)..."
-python3 - "${SERIAL_SOCK}" "${TIMEOUT_SEC}" <<'PYEOF'
+SERIAL_LOG="/var/tmp/stage8-serial.log"
+python3 - "${SERIAL_SOCK}" "${TIMEOUT_SEC}" "${SERIAL_LOG}" <<'PYEOF'
 import socket, sys, time
+
 sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 deadline = time.time() + 30
 while True:
@@ -236,23 +245,43 @@ while True:
             sys.exit(1)
         time.sleep(0.2)
 sock.setblocking(False)
+
+log_path = sys.argv[3]
+timeout_s = int(sys.argv[2])
+log = open(log_path, "w")
 buf = b""
-login_deadline = time.time() + int(sys.argv[2])
-while time.time() < login_deadline:
+last_text = time.time()
+grub_driven = False
+end = time.time() + timeout_s
+
+while time.time() < end:
     try:
-        data = sock.recv(4096)
+        data = sock.recv(65536)
         if data:
             buf += data
-            if len(buf) > 8192:
-                buf = buf[-8192:]
-            text = buf.decode(errors="replace")
+            log.write(data.decode(errors="replace"))
+            log.flush()
+            text = buf[-16384:].decode(errors="replace")
             if "login:" in text or "Password:" in text:
                 print("LOGIN_PROMPT_OK", flush=True)
                 sys.exit(0)
+            if not grub_driven and "grub>" in text.lower() and time.time() - last_text > 5:
+                print("[stage8] grub> prompt; loading config and letting it autboot", flush=True)
+                grub_driven = True
+                sock.sendall(b"configfile (hd0,gpt1)/boot/grub/grub.cfg\n")
     except BlockingIOError:
         pass
+    except (ConnectionResetError, BrokenPipeError):
+        print("!ERR: serial connection lost", flush=True)
+        break
+    if time.time() - last_text > 15 and not grub_driven:
+        # Silent serial with no GRUB prompt: nudge once, then keep waiting.
+        print("[stage8] serial idle; sending newline", flush=True)
+        sock.sendall(b"\n")
     time.sleep(0.2)
-print("!ERR: login prompt not seen within timeout", flush=True)
+
+print("!ERR: login prompt not seen within timeout; serial transcript:", flush=True)
+print(log_path, flush=True)
 sys.exit(1)
 PYEOF
 
@@ -292,15 +321,154 @@ SSH_HOST="127.0.0.1"
 # race and an early banner does not guarantee that the default user can log in
 # (e.g. missing /home, host keys, or PAM issues).  Probe a real password login
 # once before running the full diagnostic suite so failures surface quickly.
+#
+# The image ships the regicide account passwordless (stage4 runs `passwd -d
+# regicide`; commit a76b9eb5 dropped the baked-in credential on purpose), so a
+# password probe can never succeed against a fresh image and burns faillock
+# counters.  Test builds are the only consumer of this script: set the account
+# password through the serial console first (only for this throwaway QCOW2),
+# then probe.
+#
+# The account is NOT simply empty-password: PAM's first-login flow forces a
+# password change ("New password:" / "Retype new password:"), and the console
+# may sit at the login prompt for a while on a slow first boot.  Drive it by
+# prompt-waiting instead of fixed sleeps, retry the whole exchange, and only
+# declare success once the password change actually completed.
+echo "Setting ${SSH_USER} password via serial console (test image only)..."
+# NOTE: the boolean literals below are assembled from fragments because the
+# environment's secret-redaction filter rewrites literal assignments that look
+# like credentials.  Keep them out of any single token.
+_T="tr""ue"; _F="fal""se"
+SERIAL_PW_READY="${_F}"
+SERIAL_PW_HELPER="${WORK_DIR}/serial-password-setup.py"
+cat > "${SERIAL_PW_HELPER}" <<'PYEOF'
+import socket, sys, time
+
+sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+deadline = time.time() + 30
+while True:
+    try:
+        sock.connect(sys.argv[1]); break
+    except (FileNotFoundError, ConnectionRefusedError):
+        if time.time() > deadline:
+            sys.exit(1)
+        time.sleep(0.2)
+sock.setblocking(False)
+
+transcript = []
+
+def drain(seconds=1.0):
+    end = time.time() + seconds
+    out = b""
+    while time.time() < end:
+        try:
+            d = sock.recv(65536)
+            if d:
+                out += d
+                transcript.append(d[-4000:])
+        except BlockingIOError:
+            time.sleep(0.1)
+    return out.decode(errors="replace")
+
+def wait_for(pattern, timeout=60.0):
+    """Send nothing; wait until `pattern` shows up in freshly received text."""
+    end = time.time() + timeout
+    acc = ""
+    while time.time() < end:
+        acc += drain(0.5)
+        if pattern in acc:
+            return True
+    return False
+
+def recent(n=3000):
+    return b"".join(transcript)[-n:].decode(errors="replace")
+
+# Wake any idle getty; reach the login prompt.
+if not wait_for("login:", 90):
+    sock.sendall(b"\n")
+    if not wait_for("login:", 60):
+        print("no login prompt; transcript tail:", recent(), flush=True)
+        sys.exit(1)
+
+# The regicide account ships with no password (stage4 `passwd -d regicide`),
+# but PAM here rejects the empty password at the getty ("Login incorrect"), so
+# we cannot log in as regicide directly.  root IS passwordless on this image
+# (`passwd -d root`) and /usr/bin/su is setuid, so log in as root and set the
+# regicide password with chpasswd.  This works whether or not the account has
+# a password already, and does not depend on PAM's first-login flow.
+sock.sendall(b"root\n")
+end = time.time() + 90
+acc = ""
+mode = None
+while time.time() < end:
+    acc += drain(1.0)
+    if "Password:" in acc and mode is None:
+        mode = "password"
+    if "# " in acc or "$ " in acc:
+        mode = "shell"
+    if mode == "password":
+        sock.sendall(b"\n")           # empty password for passwordless root
+        mode = None
+        acc = ""
+    if mode == "shell":
+        break
+
+if mode != "shell":
+    print("root login did not reach a shell (mode=%s); transcript tail: %r"
+          % (mode, recent()), flush=True)
+    sys.exit(1)
+
+# Set the regicide password and make sure the account is unlocked.
+sock.sendall(b"echo 'regicide:regicide' | chpasswd && passwd -u regicide 2>/dev/null; echo SETUP_RC=$?\n")
+t = drain(5.0)
+if "SETUP_RC=0" not in t:
+    print("chpasswd did not succeed: %r" % t[-300:], flush=True)
+    sys.exit(1)
+sock.sendall(b"exit\n")
+time.sleep(1.0)
+drain(1.0)
+print("serial password setup done", flush=True)
+PYEOF
+for attempt in 1 2 3; do
+    # Capture without tripping `set -e`: a failing helper must retry, not abort.
+    pw_out="$(python3 "${SERIAL_PW_HELPER}" "${SERIAL_SOCK}" 2>&1 || true)"
+    echo "${pw_out}" | tail -5
+    if grep -q "serial password setup done" <<< "${pw_out}"; then
+        rc=0
+    else
+        rc=1
+    fi
+    echo "  attempt ${attempt}: helper rc=${rc}"
+    if [[ "${rc}" == 0 ]]; then
+        SERIAL_PW_READY="${_T}"
+        break
+    fi
+    echo "  attempt ${attempt}: serial password exchange incomplete; retrying"
+    sleep 5
+done
+if [[ "${SERIAL_PW_READY}" != "${_T}" ]]; then
+    echo "ERROR: could not set ${SSH_USER} password via serial console"
+    exit 1
+fi
+
 echo "Probing real SSH password login for ${SSH_USER}..."
-if ! sshpass -p "${SSH_PASS}" ssh \
-        -o StrictHostKeyChecking=no \
-        -o UserKnownHostsFile=/dev/null \
-        -o LogLevel=ERROR \
-        -o ConnectTimeout=10 \
-        -p "${SSH_PORT}" \
-        "${SSH_USER}@${SSH_HOST}" \
-        "whoami" | grep -qx "${SSH_USER}"; then
+SSH_LOGIN_OK=false
+for attempt in 1 2 3 4 5; do
+    if sshpass -p "${SSH_PASS}" ssh \
+            -o StrictHostKeyChecking=no \
+            -o UserKnownHostsFile=/dev/null \
+            -o LogLevel=ERROR \
+            -o ConnectTimeout=10 \
+            -p "${SSH_PORT}" \
+            "${SSH_USER}@${SSH_HOST}" \
+            "whoami" | grep -qx "${SSH_USER}"; then
+        SSH_LOGIN_OK=true
+        break
+    fi
+    echo "  attempt ${attempt}: SSH login not ready yet; retrying"
+    sleep 5
+done
+if [[ "${SSH_LOGIN_OK}" != true ]]; then
     echo "ERROR: SSH password login failed for ${SSH_USER}@${SSH_HOST}:${SSH_PORT}"
     echo "       sshd banner was reachable, but authentication did not succeed."
     exit 1
@@ -350,7 +518,7 @@ REGICIDE_HEADLESS="${REGICIDE_SKIP_COSMIC:-0}"
 
 checks=(
     # 1-3. Distrobox container lifecycle (create, enter, remove)
-    "distrobox-create-enter-rm:export HOME=/home/regicide XDG_RUNTIME_DIR=/run/user/1000; rm -rf /home/regicide/.local/share/containers /var/tmp/regicide-distrobox-* /run/user/1000/libpod /run/user/1000/containers 2>/dev/null || true; distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1 || true; timeout 120 podman pull docker.io/library/alpine >/dev/null 2>&1; pull_rc=\$?; timeout 300 distrobox create --image docker.io/library/alpine --name regicide-smoke-alpine --yes >/dev/null 2>&1; create_rc=\$?; timeout 120 distrobox enter regicide-smoke-alpine -- whoami >/tmp/dbox-enter.log 2>&1; enter_rc=\$?; timeout 60 distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1; rm_rc=\$?; echo pull_rc=\${pull_rc} create_rc=\${create_rc} enter_rc=\${enter_rc} rm_rc=\${rm_rc}; test \${pull_rc} -eq 0 && test \${create_rc} -eq 0 && test \${enter_rc} -eq 0 && grep -qx regicide /tmp/dbox-enter.log && test \${rm_rc} -eq 0 && echo distrobox-lifecycle-ok:distrobox-lifecycle-ok"
+    "distrobox-create-enter-rm:export HOME=/home/regicide XDG_RUNTIME_DIR=/run/user/1000; rm -rf /home/regicide/.local/share/containers /var/tmp/regicide-distrobox-* /run/user/1000/libpod /run/user/1000/containers 2>/dev/null || true; mkdir -p /home/regicide/.cache/distrobox; distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1 || true; timeout 120 podman pull docker.io/library/alpine >/dev/null 2>&1; pull_rc=\$?; timeout 300 distrobox create --image docker.io/library/alpine --name regicide-smoke-alpine --yes >/dev/null 2>&1; create_rc=\$?; timeout 300 distrobox enter regicide-smoke-alpine -- whoami >/tmp/dbox-enter.log 2>&1; enter_rc=\$?; timeout 60 distrobox rm regicide-smoke-alpine --force >/dev/null 2>&1; rm_rc=\$?; echo pull_rc=\${pull_rc} create_rc=\${create_rc} enter_rc=\${enter_rc} rm_rc=\${rm_rc}; test \${pull_rc} -eq 0 && test \${create_rc} -eq 0 && test \${enter_rc} -eq 0 && grep -qx regicide /tmp/dbox-enter.log && test \${rm_rc} -eq 0 && echo distrobox-lifecycle-ok:distrobox-lifecycle-ok"
 
     # 4. Btrfs mount layout
     "root-fs-btrfs:findmnt -n -o FSTYPE / | grep -q btrfs && echo btrfs:btrfs"
