@@ -137,7 +137,7 @@ for pkg in "${COSMIC_PACKAGES[@]}"; do
     echo "Installing ${pkg}..."
     log_status "package" "${pkg}"
 done
-run_in_chroot emerge -q "${COSMIC_PACKAGES[@]}"
+run_in_chroot emerge -q "${COSMIC_EMERGE_OPTS[@]}" "${COSMIC_PACKAGES[@]}"
 
 clean_rootfs_transient
 log_status "complete" "COSMIC core packages installed"

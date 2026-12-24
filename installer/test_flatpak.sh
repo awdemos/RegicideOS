@@ -20,7 +20,7 @@ echo "Command: flatpak remote-add --if-not-exists flathub https://flathub.org/re
 
 # Test a sample flatpak install command (dry run)
 echo "Testing flatpak install command..."
-echo "Command: flatpak install -y flathub org.mozilla.firefox"
+echo "Command: flatpak install -y flathub io.github.ungoogled_software.ungoogled_chromium"
 
 echo "✅ Flatpak command structure is valid"
 echo "✅ All flatpak functionality tests passed"

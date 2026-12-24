@@ -97,6 +97,19 @@ export BUILD_JOBS
 BINPKGS_DIR="${REGICIDE_BINPKGS_DIR:-${ROOTFS}/var/cache/binpkgs}"
 export BINPKGS_DIR
 
+# Binary-only COSMIC installs: REGICIDE_COSMIC_BINPKG_ONLY=1 makes the
+# stage4-cosmic stages (and the minimon applet in stage4-systemd-cosmic.sh)
+# consume prebuilt binpkgs from PKGDIR instead of compiling the COSMIC Rust
+# stack from source. --usepkgonly fails closed when a package has no cached
+# binpkg, so a cold PKGDIR errors instead of silently falling back to a
+# multi-hour source build.
+if [[ "${REGICIDE_COSMIC_BINPKG_ONLY:-0}" == "1" ]]; then
+    COSMIC_EMERGE_OPTS=(--usepkgonly --rebuilt-binaries --binpkg-respect-use=y)
+    export REGICIDE_COSMIC_BINPKG_ONLY
+else
+    COSMIC_EMERGE_OPTS=()
+fi
+
 # bwrap cannot create namespaces under qemu-user emulation (cross-arch
 # builds): its unshare/clone3 calls fail with EINVAL. Probe once per stage
 # run and fall back to a plain chroot (with explicit bind mounts) in that

@@ -91,7 +91,6 @@ required = [
 
 # Optional packages
 optional = [
-    "firefox",
     "libreoffice",
     "gimp",
     "vlc",
@@ -109,7 +108,11 @@ ai_agents = [
 excluded = [
     "bios-grub",
     "legacy-bootloader",
-    "non-uefi-bootloaders"
+    "non-uefi-bootloaders",
+    # Firefox is deliberately not shipped; ungoogled-chromium (Flatpak) is
+    # the only bundled browser.
+    "firefox",
+    "www-client/firefox"
 ]
 
 # Security configuration

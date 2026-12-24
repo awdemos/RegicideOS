@@ -146,7 +146,11 @@ chmod 0644 /home/regicide/.profile
 # This is a COSMIC applet, so it is skipped along with the rest of COSMIC.
 if [[ "${REGICIDE_SKIP_COSMIC:-0}" != "1" ]]; then
     echo "Installing cosmic-utils/minimon..."
-    emerge -qv cosmic-utils/minimon
+    if [[ "${REGICIDE_COSMIC_BINPKG_ONLY:-0}" == "1" ]]; then
+        emerge -qv --usepkgonly --rebuilt-binaries --binpkg-respect-use=y cosmic-utils/minimon
+    else
+        emerge -qv cosmic-utils/minimon
+    fi
 fi
 
 # Allow wheel group to sudo without a password so the live image and
@@ -503,6 +507,29 @@ cp /boot/config* /boot/config 2>/dev/null || true
 flatpak remote-add --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo || true
 # COSMIC applets such as Minimon are published in the cosmic Flatpak repo.
 flatpak remote-add --if-not-exists cosmic https://apt.pop-os.org/cosmic/cosmic.flatpakrepo || true
+# Ungoogled Chromium is the default browser: install it at build time
+# (parity with the Arch variant's essential flatpaks) so the browser and its
+# desktop-search shortcut work on first boot without network. Firefox is
+# deliberately NOT shipped; ungoogled-chromium is the only bundled browser.
+flatpak install --system --noninteractive --assumeyes flathub io.github.ungoogled_software.ungoogled_chromium || true
+
+# Desktop-search alias for the browser. The flatpak's own export is named
+# "Ungoogled Chromium"; this entry makes a plain "chromium" query in the
+# COSMIC app search resolve to the same app.
+mkdir -p /usr/share/applications
+cat > /usr/share/applications/regicide-chromium.desktop <<'CHROMIUMEOF'
+[Desktop Entry]
+Type=Application
+Name=Chromium
+GenericName=Web Browser
+Comment=Browse the web (Ungoogled Chromium)
+Exec=flatpak run io.github.ungoogled_software.ungoogled_chromium %U
+Icon=io.github.ungoogled_software.ungoogled_chromium
+Keywords=chromium;browser;web;internet;
+Categories=Network;WebBrowser;
+Terminal=false
+CHROMIUMEOF
+chmod 0644 /usr/share/applications/regicide-chromium.desktop
 # Defer heavy Flatpak apps to a first-boot service, matching the Arch
 # variant. Set REGICIDE_DEFER_FLATPAKS=0 to install them at build time.
 if [[ "${REGICIDE_DEFER_FLATPAKS:-1}" == "1" ]]; then
@@ -516,7 +543,6 @@ flatpak remote-add --system --if-not-exists cosmic https://apt.pop-os.org/cosmic
 for app in \
     com.protonvpn.www \
     ai.opencode.opencode \
-    io.github.ungoogled_software.ungoogled_chromium \
     io.github.dvlv.boxbuddyrs \
     org.gnome.SoundRecorder \
     org.virt_manager.virt-manager; do
@@ -574,7 +600,6 @@ else
     for app in \
         com.protonvpn.www \
         ai.opencode.opencode \
-        io.github.ungoogled_software.ungoogled_chromium \
         io.github.dvlv.boxbuddyrs \
         org.gnome.SoundRecorder \
         org.virt_manager.virt-manager; do

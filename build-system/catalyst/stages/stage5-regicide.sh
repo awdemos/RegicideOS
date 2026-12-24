@@ -119,7 +119,7 @@ cp "${ROOTFS}/etc/xdg/autostart/regicide-installer.desktop" \
    "${ROOTFS}/usr/share/applications/regicide-installer.desktop"
 
 # btrfs-assistant is optional: upstream 2.2 often fails with newer Qt6/gcc.
-if run_in_chroot emerge -q sys-fs/btrfs-assistant; then
+if run_in_chroot emerge -q "${COSMIC_EMERGE_OPTS[@]}" sys-fs/btrfs-assistant; then
     log_status "package" "sys-fs/btrfs-assistant"
 else
     echo "WARNING: sys-fs/btrfs-assistant failed to build; continuing without it" >&2

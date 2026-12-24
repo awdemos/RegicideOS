@@ -183,6 +183,10 @@ async def build_cosmic(
         # Skip COSMIC desktop packages and greeter when building a headless or
         # alternative-desktop image. Stage scripts read this in stage4/6.
         .with_env_variable("REGICIDE_SKIP_COSMIC", os.environ.get("REGICIDE_SKIP_COSMIC", "0"))
+        # REGICIDE_COSMIC_BINPKG_ONLY=1 installs COSMIC from cached binary
+        # packages (--usepkgonly) instead of compiling the Rust stack from
+        # source. Read by stages/common.sh in the stage4-cosmic stages.
+        .with_env_variable("REGICIDE_COSMIC_BINPKG_ONLY", os.environ.get("REGICIDE_COSMIC_BINPKG_ONLY", "0"))
     )
 
     # Prepare the build tooling.

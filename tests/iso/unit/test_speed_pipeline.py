@@ -2,6 +2,7 @@ import asyncio
 import importlib.util
 import inspect
 import io
+import re
 import subprocess
 import sys
 import tarfile
@@ -131,7 +132,15 @@ def _finalizer() -> str:
 def test_stage_packages_are_batched(filename, array):
     source = _stage(filename)
     assert 'run_in_chroot emerge -q "$pkg"' not in source
-    assert source.count(f'run_in_chroot emerge -q "${{{array}[@]}}"') == 1
+    # Exactly one batched emerge line carrying the package array. It may
+    # prepend option arrays (e.g. COSMIC_EMERGE_OPTS for the binary-install
+    # mode); single-package emerges elsewhere in the stage are fine.
+    lines = [
+        ln for ln in source.splitlines()
+        if ln.lstrip().startswith("run_in_chroot emerge -q")
+        and '"${' + array + '[@]}"' in ln
+    ]
+    assert len(lines) == 1, f"expected exactly one batched emerge for {array}"
 
 
 def test_stage_worker_limits_are_explicit():
@@ -156,11 +165,20 @@ def test_stage_tarball_uses_parallel_level_one_xz():
     assert 'XZ_OPT="-T${BUILD_JOBS} -1" tar -C "${ROOTFS}" -cpJf' in finalize
 
 
-def test_stage_defers_opencode_and_chromium():
+def test_stage_browser_and_opencode_flatpak_policy():
     finalize = _finalizer()
     assert "com.rioterm.Rio" not in finalize
     assert finalize.count("ai.opencode.opencode") == 2
-    assert finalize.count("io.github.ungoogled_software.ungoogled_chromium") == 2
+    # ungoogled-chromium is the bundled browser: installed at build time
+    # (essential, like the Arch variant) and aliased by the Chromium
+    # desktop-search entry; it must not sit in the deferred list.
+    deferred = finalize.split("install-deferred-flatpaks.sh <<'DEFEREOF'", 1)[1].split("DEFEREOF", 1)[0]
+    assert "ungoogled" not in deferred
+    assert re.search(
+        r"flatpak install --system[^\n]*io\.github\.ungoogled_software\.ungoogled_chromium",
+        finalize,
+    )
+    assert "regicide-chromium.desktop" in finalize
 
 
 def test_stage6_and_native_catalyst_share_rootfs_finalization():
@@ -221,7 +239,12 @@ def test_finalizer_kernel_lookup_accepts_kernel_only_naming(tmp_path):
 
 def test_stage_optional_btrfs_assistant_remains_independent():
     regicide = _stage("stage5-regicide.sh")
-    assert "if run_in_chroot emerge -q sys-fs/btrfs-assistant; then" in regicide
+    # Optional: a failed emerge must warn, never abort the build. It also
+    # honors COSMIC_EMERGE_OPTS so binary-only mode consumes the binpkg.
+    assert (
+        'if run_in_chroot emerge -q "${COSMIC_EMERGE_OPTS[@]}" '
+        'sys-fs/btrfs-assistant; then' in regicide
+    )
 
 
 def test_cosmic_live_fetches_cargo_from_source_directory():
