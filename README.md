@@ -1,59 +1,52 @@
-<div align="center">
-
 # RegicideOS
 
-AI-native. Rust-first. Immutable Linux.
+RegicideOS is an immutable Linux distribution built from a Gentoo stage4 base (a prebuilt Gentoo base system tarball) with a read-only Btrfs root filesystem and the COSMIC desktop as the default environment. This repository holds the build pipeline, a Rust installer, and Python update and rollback tools.
 
-> Converge and conquer.
-
-> **Development status:** The Dagger and Catalyst pipeline builds stage4, SquashFS, QCOW2, and live ISO artifacts. The repository includes a populated COSMIC overlay and the complete source gate passes. Full production certification is not claimed. Disposable OS-image certification is a separate release gate, and bare-metal installation is unverified. See [STATUS.md](STATUS.md) for current evidence.
+> **Development status:** The Dagger and Catalyst pipeline builds stage4, SquashFS, QCOW2, and live ISO artifacts. The repository includes a populated COSMIC overlay. Full production certification is not claimed: disposable OS-image certification is a separate release gate, and bare-metal installation is unverified. See [STATUS.md](STATUS.md) for the recorded evidence.
 
 [![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://kernel.org/)
 [![Btrfs](https://img.shields.io/badge/Btrfs-8db600?style=for-the-badge&logo=linux&logoColor=white)](https://btrfs.wiki.kernel.org/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](https://www.gnu.org/licenses/gpl-3.0)
 
-**Latest release (draft):** [RegicideOS v1.0.2](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2). Bootable live ISOs for RegicideOS (Gentoo) and RegicideOSArch (Arch), released in split chunks with SHA256 checksums because GitHub caps individual assets at 2 GiB.
+**Latest release (draft):** [RegicideOS v1.0.2](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2). Bootable live ISOs for RegicideOS (Gentoo) and RegicideOSArch (Arch), published in split chunks with SHA256 checksums because GitHub caps individual assets at 2 GiB.
 
-[Install](#install-and-build) · [Roadmap](#roadmap) · [Contributing](#contributing) · [Download v1.0.2 (draft)](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2)
+[Install and build](#install-and-build) · [Documentation](#documentation) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
-</div>
+## What it does
 
-## Why RegicideOS
+The root filesystem is a read-only Btrfs volume, and stateful data lives on separate subvolumes. Updates are prepared offline, verified, and swapped atomically. The live image is a SquashFS (a compressed read-only filesystem) produced by the Catalyst and Dagger pipeline, so the image that boots is the image that was validated.
 
-RegicideOS is a Gentoo stage4 with [COSMIC](https://github.com/pop-os/cosmic-epoch) as the default desktop. The root filesystem is a read-only Btrfs volume, and stateful data lives on separate subvolumes. Updates are prepared offline, verified, and swapped atomically. The live image is a SquashFS produced by the Catalyst and Dagger pipeline, so what boots is byte-for-byte what was validated.
+Two tools do the work:
 
-The direction is plain: move system components to Rust where possible, and add AI capabilities at the system level. Dagger caching reuses compiled stages, so later builds take far less time than the first run. Benefits come first: a steady base, verified images, and a build you can repeat.
+- **Catalyst**, Gentoo's release-building tool, assembles the stage4 tarball and the SquashFS image.
+- **Dagger**, a container-based build runner, drives the same stages as cached, repeatable steps so later builds reuse compiled output instead of starting over.
 
-"Regicide" refers to the kings of the current operating system marketplace: unsafe programming languages, bloated legacy stacks, and human-centric system administration. The work is built in the open.
-
-Full production certification is not claimed. The current Gentoo image ships 905 packages, including the local `emerge` toolchain; the Arch variant ships 536 binary packages without that toolchain.
+System components move to Rust where possible, and the repository also carries BtrMind, a small Btrfs maintenance agent written in Rust.
 
 ## One family, one build system
 
-RegicideOS is the primary Gentoo base. [RegicideOSArch](https://github.com/awdemos/RegicideOSArch) is the faster Arch variant with a WSL path and an ARM64 path. RegicideOSArch uses binary `pacman` packages and ships a dedicated `dagger_pipeline_wsl.py` pipeline that produces a WSL2-ready rootfs tarball for `wsl --import`.
+RegicideOS is the primary Gentoo base. [RegicideOSArch](https://github.com/awdemos/RegicideOSArch) is the Arch variant, with a WSL (Windows Subsystem for Linux) path and an ARM64 path. RegicideOSArch uses binary `pacman` packages and ships a dedicated `dagger_pipeline_wsl.py` pipeline that produces a WSL2-ready rootfs tarball for `wsl --import`.
 
-Both distributions share one build discipline. Dagger drives repeatable, cached stages. Catalyst and Dagger produce the stage4 tarball, SquashFS image, QCOW2 image, and live ISO. Published images carry SHA256 checksums.
-
-RegicideDB is the Turso-backed per-agent database and audit substrate. It keeps agent state and an audit record alongside the build and install work.
+Both distributions share one build discipline. Dagger drives repeatable, cached stages. Catalyst and Dagger produce the stage4 tarball, SquashFS image, QCOW2 (QEMU copy-on-write disk image), and live ISO. Published images carry SHA256 checksums.
 
 ## Security is a practice
 
-Security is a set of mechanisms you can check, not a badge. RegicideOS uses an immutable Btrfs root, snapshot and rollback tooling through `regicide-update`, `regicide-image`, and `regicide-rollback`, SHA256-verified images, and installer preflight that stages and verifies an image before partitioning. Archive extraction is validated, with numeric owners preserved and rollback on handoff failure. BtrMind ships monitor-only by default. Containers move toward a rootless direction.
+Security here is a set of mechanisms you can check. RegicideOS uses an immutable Btrfs root, snapshot and rollback tooling through `regicide-update`, `regicide-image`, and `regicide-rollback`, SHA256-verified images, and installer preflight that stages and verifies an image before partitioning. Archive extraction is validated, with numeric owners preserved and rollback on handoff failure. BtrMind ships monitor-only by default. Containers move toward a rootless direction.
 
 Status gates are explicit. Final security review, disposable OS-image certification, fresh current-source image certification, and bare-metal installation are not claimed. See [STATUS.md](STATUS.md) for current evidence.
 
-Safety notes in short form:
+Safety notes, each stated once:
 
 - Use a 64-character hexadecimal SHA256 digest for normal installs. `--allow-unverified` is development-only.
-- `regicide-cosmic.img` is the ROOTS filesystem, not a bootable USB image.
-- Write the LUKS passphrase file with `printf`, not `echo`. A trailing newline becomes part of the key.
+- `regicide-cosmic.img` is the ROOTS filesystem (the root filesystem partition image), not a bootable USB image.
+- Write the LUKS (Linux disk encryption) passphrase file with `printf`, not `echo`. A trailing newline becomes part of the key.
 - Dagger needs a rootful Docker or Podman runtime. Rootless Podman cannot create the `dagger0` bridge. A root-run pipeline needs `mksquashfs` on the host.
 - BtrMind service defaults to dry-run monitoring. Real cleanup requires explicit root invocation and `dry_run = false`.
 
 ## Install and build
 
-The installer implements a basic UEFI install flow. Bare-metal installation remains unverified, and fresh current-source image certification is pending. See [STATUS.md](STATUS.md).
+The installer implements a basic UEFI (Unified Extensible Firmware Interface) install flow. Bare-metal installation remains unverified, and fresh current-source image certification is pending. See [STATUS.md](STATUS.md).
 
 ### Requirements
 
@@ -63,23 +56,30 @@ The installer implements a basic UEFI install flow. Bare-metal installation rema
 - Internet connection
 - Existing Linux live environment (e.g., Fedora Workstation) for bare-metal installs
 
-### Verified command patterns
+### Prerequisites for building
 
-Run image installation and real cleanup commands as root. Replace placeholder paths, digests, and whole-disk devices with reviewed values. Use a 64-character hexadecimal SHA256 digest. `--allow-unverified` is development-only.
+Which tools each part of this README needs:
+
+- **Rust toolchain with `cargo`**: building the `installer` and `btrmind` crates.
+- **Python 3.12 or newer, plus `uv`**: the `regicide-update`, `regicide-rollback`, and `regicide-image` tools. `pyproject.toml` requires Python 3.12+, and `uv.lock` is committed, so use `uv sync` to create the environment.
+- **Dagger CLI**: every `dagger run ...` command below. Install it from [dagger.io](https://dagger.io), and give Dagger a rootful Docker or Podman socket.
+- **Catalyst and friends on a Gentoo host**: `dev-util/catalyst`, `app-arch/pixz`, `sys-fs/squashfs-tools`, `app-emulation/qemu`, `sys-fs/cryptsetup`. Portage is Gentoo's package manager, invoked with `emerge`.
+- **QEMU and OVMF** (UEFI firmware for QEMU) for booting the QCOW2 images.
+
+### Command forms used below
+
+The committed `.cargo/config.toml` sets a custom cargo target directory, so `cargo build --release -p installer` puts the binary at `.cargo-targets/target/release/installer`. That is the path used throughout. Run image installation and real cleanup commands as root, and replace placeholder paths, digests, and whole-disk devices with reviewed values.
 
 ```bash
-installer --image /path/to/regicide-cosmic.img --checksum <64-hex-digest> /dev/sdX
+sudo ./.cargo-targets/target/release/installer --image /path/to/regicide-cosmic.img --checksum <64-hex-digest> /dev/sdX
 regicide-image install /path/to/image.tar.xz --checksum <64-hex-digest>
-regicide-image install /path/to/image.tar.xz --allow-unverified
 btrmind --dry-run --config /etc/btrmind/config.toml run
 sudo btrmind --config /etc/btrmind/config.toml cleanup
 ```
 
-Remote `Manifest.toml` version entries must contain `sha256`; missing or malformed digests fail preflight. Installer metadata requests have total deadlines, and downloads use connection and stalled-response timeouts without a total deadline on a healthy slow body. `regicide-image` stages into a validated directory before handoff. BtrMind is monitor-only by default.
+Remote `Manifest.toml` version entries must contain `sha256`; missing or malformed digests fail preflight. Installer metadata requests have total deadlines, and downloads use connection and stalled-response timeouts without a total deadline on a healthy slow body. `regicide-image` stages into a validated directory before handoff.
 
 ### Build from source
-
-Build with the Catalyst scripts in `build-system/catalyst/` or the Dagger pipeline. Dependencies:
 
 ```bash
 emerge -av dev-util/catalyst app-arch/pixz sys-fs/squashfs-tools
@@ -122,7 +122,7 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain
 REGICIDE_USE_BINPKGS=0 DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain
 ```
 
-> For faster local builds without Sigstore signing, add `--skip-sign`:
+> For faster local builds without Sigstore signing (Sigstore is a service for signing and verifying build artifacts, and `cosign` is its signing tool), add `--skip-sign`:
 > ```bash
 > DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py --plain --skip-sign
 > ```
@@ -144,14 +144,16 @@ sudo ./build-vm-image.sh \
 
 # Encrypted with LUKS2 (recommended)
 printf 'regicide-secure-test' > /tmp/regicide-passphrase.txt
-sudo ./build-vm-image.sh \
+sudo env REGICIDE_LUKS_PASSPHRASE="$(cat /tmp/regicide-passphrase.txt)" ./build-vm-image.sh \
     --encrypt --passphrase-file /tmp/regicide-passphrase.txt \
     --squashfs output/regicide-cosmic.img \
     output/stage4-amd64-systemd-cosmic.tar.xz \
     output/regicide-cosmic-enc.qcow2 20G
 ```
 
-Historical boot evidence: unencrypted and encrypted QCOW2 images were previously observed reaching a serial-console login prompt and the COSMIC greeter. Fresh current-source image certification is pending. Prebuilt live ISOs are in the [v1.0.2 draft](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2). The default user is `regicide` with password `regicide`; root has no password set, so manage root with `sudo passwd root` after login. The example LUKS passphrase is `regicide-secure-test`. Write the passphrase file with `printf`; a trailing newline becomes part of the key.
+The example passphrase used in this README is `regicide-secure-test`. Keep it available if you want to unlock or decrypt the image later.
+
+Boot evidence for these images, including what was observed on the serial console and at the COSMIC greeter, is recorded in [STATUS.md](STATUS.md). Fresh current-source image certification is pending. Prebuilt live ISOs are in the [v1.0.2 draft](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2). The default user is `regicide` with password `regicide`; root has no password set, so manage root with `sudo passwd root` after login.
 
 #### Live ISO
 
@@ -193,7 +195,7 @@ DAGGER_PROGRESS=plain dagger run python build-system/dagger_pipeline.py \
 
 #### Bare metal
 
-Boot an existing Linux live environment, clone the repo, build the installer, and point it at the local SquashFS image. `regicide-cosmic.img` is the ROOTS filesystem, not a bootable USB image.
+Boot an existing Linux live environment, clone the repo, build the installer, and point it at the local SquashFS image.
 
 ```bash
 cargo build --release -p installer
@@ -204,169 +206,11 @@ sudo ./.cargo-targets/target/release/installer \
     /dev/sdX
 ```
 
-#### AI agent installation procedure
-
-Deterministic steps with verifiable success criteria. Paths assume the repo was cloned into the current working directory. Prerequisites: a Gentoo host or container with Portage, root access, `/dev/kvm`, and `emerge -av dev-util/catalyst app-arch/pixz sys-fs/squashfs-tools app-emulation/qemu sys-fs/cryptsetup`.
-
-A. Build the Catalyst stage4 and SquashFS from source.
-
-1. Enter the Catalyst build directory and run the builder.
-
-   ```bash
-   cd "$(pwd)/build-system/catalyst"
-   sudo ./build.sh
-   ```
-
-2. Verify the stage4 tarball exists.
-
-   ```bash
-   test -f "$(pwd)/output/stage4-amd64-systemd-cosmic.tar.xz"
-   ```
-
-3. Verify the live SquashFS image exists and is non-empty.
-
-   ```bash
-   test -s "$(pwd)/output/regicide-cosmic.img"
-   ```
-
-4. Success criterion: both commands return exit code `0`.
-
-B. Build an encrypted bootable QCOW2 image.
-
-1. Create the passphrase file without a trailing newline. The example passphrase is `regicide-secure-test`.
-
-   ```bash
-   printf 'regicide-secure-test' > /tmp/regicide-passphrase.txt
-   ```
-
-   > A trailing newline becomes part of the LUKS key when `cryptsetup` reads the file, so typing the passphrase later will fail. Use `printf`, not `echo`.
-
-2. Build the encrypted QCOW2 image from the stage4 tarball and SquashFS.
-
-   ```bash
-   cd "$(pwd)/build-system/catalyst"
-   sudo env REGICIDE_LUKS_PASSPHRASE="$(cat /tmp/regicide-passphrase.txt)" \
-       ./build-vm-image.sh \
-       --encrypt \
-       --passphrase-file /tmp/regicide-passphrase.txt \
-       --squashfs "$(pwd)/output/regicide-cosmic.img" \
-       "$(pwd)/output/stage4-amd64-systemd-cosmic.tar.xz" \
-       "$(pwd)/output/regicide-cosmic.qcow2" 20G
-   ```
-
-3. Verify the QCOW2 image exists.
-
-   ```bash
-   test -s "$(pwd)/output/regicide-cosmic.qcow2"
-   ```
-
-4. Verify the partition table.
-
-   ```bash
-   sudo parted -s "$(pwd)/output/regicide-cosmic.qcow2" print > /dev/null 2>&1
-   ```
-
-5. Success criterion: the build prints `RegicideOS QEMU image build complete!`, exit code is `0`, and the QCOW2 file has a partition table. The LUKS passphrase for the example is `regicide-secure-test`.
-
-C. Boot the QCOW2 image in QEMU.
-
-1. Ensure no other QEMU process holds the image, then copy `OVMF_VARS.fd`.
-
-   ```bash
-   pkill -9 -f 'qemu-system-x86_64' 2>/dev/null || true
-   cp /usr/share/OVMF/OVMF_VARS.fd /tmp/ovmf-vars.fd
-   ```
-
-2. Boot with UEFI and a serial console.
-
-   ```bash
-   qemu-system-x86_64 \
-       -enable-kvm \
-       -m 8G \
-       -smp 4 \
-       -cpu host \
-       -machine type=q35,accel=kvm \
-       -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
-       -drive if=pflash,format=raw,file=/tmp/ovmf-vars.fd \
-       -nographic \
-       -hda /tmp/regicide-cosmic.qcow2
-   ```
-
-3. For encrypted images, enter `regicide-secure-test` when prompted.
-
-4. Success criterion: the VM reaches the COSMIC greeter or serial login prompt. Log in as `regicide` / `regicide` and run `systemctl status systemd-logind` to confirm it is `active (running)`.
-
-D. Observe the VM in a GUI window.
-
-On a host with a display server, launch with a SPICE console instead of `-nographic`:
+Verification and staging complete before partitioning. Success means the installer exits `0` and the target disk has a partition table with a `ROOTS` partition:
 
 ```bash
-cp /usr/share/OVMF/OVMF_VARS.fd /tmp/ovmf-gui.fd
-qemu-system-x86_64 \
-    -enable-kvm -m 8G -smp 4 -cpu host -machine type=q35,accel=kvm \
-    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
-    -drive if=pflash,format=raw,file=/tmp/ovmf-gui.fd \
-    -vga qxl -spice port=5920,disable-ticketing=on \
-    -serial file:/tmp/regicide-gui-serial.log \
-    -hda /tmp/regicide-cosmic.qcow2
+sudo parted -s /dev/sdX print | grep -q ROOTS
 ```
-
-Attach a SPICE viewer:
-
-```bash
-remote-viewer spice://localhost:5920
-```
-
-For encrypted images, enter `regicide-secure-test` in the VM window when prompted.
-
-E. Install to bare metal from the live SquashFS image.
-
-1. Boot the target machine from an existing Linux live environment, clone the repo, and build the installer.
-
-   ```bash
-   cargo build --release -p installer
-   ```
-
-2. Verify the installer binary.
-
-   ```bash
-   test -x "$(pwd)/.cargo-targets/target/release/installer"
-   ```
-
-3. Identify the target disk, calculate the image digest with `sha256sum`, and run the installer against the local SquashFS image. Replace the digest placeholder and `/dev/sdX` with real values. Verification and staging complete before partitioning.
-
-   ```bash
-   sudo "$(pwd)/.cargo-targets/target/release/installer" \
-       --image "$(pwd)/build-system/catalyst/output/regicide-cosmic.img" \
-       --checksum <64-hex-digest> \
-       /dev/sdX
-   ```
-
-4. Verify the installer exited cleanly.
-
-   ```bash
-   echo $?
-   ```
-
-5. Success criterion: the installer exits `0` and the target disk has a partition table with a `ROOTS` partition.
-
-   ```bash
-   sudo parted -s /dev/sdX print | grep -q ROOTS
-   ```
-
-Keep the example passphrase `regicide-secure-test` available for unlocking or decrypting the image later. The VM builder exposes SPICE on port `5920` by default:
-
-```bash
-remote-viewer spice://localhost:5920
-```
-
-If a display is unavailable, boot with `-nographic` and inspect the serial console. If `/tmp` is a tmpfs, it can fill up and GTK applications may report "Disk quota exceeded":
-
-```bash
-df -h /tmp
-```
-
-Move temporary files to `/var/tmp` when `/tmp` is near capacity.
 
 ### Automated configuration
 
@@ -384,6 +228,50 @@ sudo ./.cargo-targets/target/release/installer -c regicide-config.toml
 ```
 
 Explicit CLI values take precedence over TOML values. `checksum` and `allow_unverified` conflict after CLI and TOML settings are merged.
+
+## Boot the images in QEMU
+
+The steps below assume the QCOW2 image from the previous section and OVMF firmware installed at the standard paths.
+
+Serial console, no display:
+
+```bash
+pkill -9 -f 'qemu-system-x86_64' 2>/dev/null || true
+cp /usr/share/OVMF/OVMF_VARS.fd /tmp/ovmf-vars.fd
+qemu-system-x86_64 \
+    -enable-kvm \
+    -m 8G \
+    -smp 4 \
+    -cpu host \
+    -machine type=q35,accel=kvm \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
+    -drive if=pflash,format=raw,file=/tmp/ovmf-vars.fd \
+    -nographic \
+    -hda /tmp/regicide-cosmic.qcow2
+```
+
+For encrypted images, enter the passphrase when prompted. Log in as `regicide` / `regicide` and run `systemctl status systemd-logind` to confirm it is `active (running)`.
+
+On a host with a display server, use a SPICE (Simple Protocol for Independent Computing Environments, QEMU's remote display protocol) console instead of `-nographic`:
+
+```bash
+cp /usr/share/OVMF/OVMF_VARS.fd /tmp/ovmf-gui.fd
+qemu-system-x86_64 \
+    -enable-kvm -m 8G -smp 4 -cpu host -machine type=q35,accel=kvm \
+    -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE.fd \
+    -drive if=pflash,format=raw,file=/tmp/ovmf-gui.fd \
+    -vga qxl -spice port=5920,disable-ticketing=on \
+    -serial file:/tmp/regicide-gui-serial.log \
+    -hda /tmp/regicide-cosmic.qcow2
+```
+
+Attach a viewer:
+
+```bash
+remote-viewer spice://localhost:5920
+```
+
+If a display is unavailable, boot with `-nographic` and read the serial console. If `/tmp` is a tmpfs it can fill up, and GTK applications may then report "Disk quota exceeded"; check with `df -h /tmp` and move temporary files to `/var/tmp`.
 
 ## Operate
 
@@ -404,20 +292,34 @@ qemu-system-x86_64 -enable-kvm -m 8G -smp 4 -cpu host \
     -vga std -vnc :0
 ```
 
-Connect a VNC client to `localhost:5900` and log in as `regicide` / `regicide` over forwarded SSH on port `2225`.
+Connect a VNC client to `localhost:5900` and log in as `regicide` / `regicide`, or use SSH on forwarded port `2225`.
+
+## Documentation
+
+- [Handbook.md](Handbook.md)
+- [DESIGN.md](DESIGN.md)
+- [ARCHITECTURE_ANALYSIS.md](ARCHITECTURE_ANALYSIS.md)
+- [INSTALLATION_ARCHITECTURE.md](INSTALLATION_ARCHITECTURE.md)
+- [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md)
+- [STATUS.md](STATUS.md)
+- [docs/](docs)
+- [build-system/README.md](build-system/README.md)
+- [ai-agents/btrmind/README.md](ai-agents/btrmind/README.md)
 
 ## Roadmap
+
+The table below is intent, not a commitment. [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) carries the detail.
 
 ### AI integration
 
 | Phase | Feature | Status |
 |-------|---------|--------|
 | Now | BtrMind local AI assistant | Source tests pass; monitor-only by default |
-| 2026 | Package optimization AI | 📋 Planned |
-| 2026 | Predictive system maintenance | 📋 Planned |
-| 2026 | Intelligent resource allocation | 📋 Planned |
-| 2027 | Natural language system control | 📋 Planned |
-| 2027 | Kernel migration | 📋 Planned |
+| 2026 | Package optimization AI | Planned |
+| 2026 | Predictive system maintenance | Planned |
+| 2026 | Intelligent resource allocation | Planned |
+| 2027 | Natural language system control | Planned |
+| 2027 | Kernel migration | Planned |
 
 ### Delivery
 
@@ -443,7 +345,7 @@ Help is welcome with:
 - **Documentation:** improving guides and references
 - **Testing:** bug reports and verification
 
-Found a bug? Please [file an Issue](https://github.com/RegicideOS/RegicideOS/issues) with detailed logs, the command you ran, and your environment so we can reproduce it.
+Found a bug? Please [file an Issue](https://github.com/awdemos/RegicideOS/issues) with detailed logs, the command you ran, and your environment so we can reproduce it.
 
 ## License
 
@@ -451,8 +353,4 @@ RegicideOS is licensed under the **GNU General Public License v3.0**.
 
 Built on the foundation of Gentoo Linux and the COSMIC Desktop ecosystem.
 
-<div align="center">
-
 **© 2026 Andrew White · RegicideOS Project**
-
-</div>
