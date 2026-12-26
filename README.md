@@ -354,3 +354,12 @@ RegicideOS is licensed under the **GNU General Public License v3.0**.
 Built on the foundation of Gentoo Linux and the COSMIC Desktop ecosystem.
 
 **© 2026 Andrew White · RegicideOS Project**
+
+
+---
+
+## Related book
+
+**[Managing Linux NVIDIA Drivers](https://leanpub.com/managing-linux-nvidia-drivers)** by Andrew White: A 25-chapter field guide to Linux NVIDIA drivers, DKMS/akmods, Secure Boot MOK, Wayland/HDMI debugging, power management, open-source GPU doctor tools, CUDA, and OOM-safe AI inference.
+
+Read the free sample and details on [Leanpub](https://leanpub.com/managing-linux-nvidia-drivers). Launch coupon link ($15, 100 copies): https://leanpub.com/managing-linux-nvidia-drivers/c/NV15
