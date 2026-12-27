@@ -1,12 +1,5 @@
 # RegicideOS
 
-<!-- product-intro-video -->
-<a href="https://github.com/awdemos/RegicideOS/releases/download/intro-video/awdemos-RegicideOS-intro.mp4?v=3"><img src="https://github.com/awdemos/RegicideOS/releases/download/intro-video/awdemos-RegicideOS-preview.gif?v=3" alt="RegicideOS intro video preview (click for full video with sound)" width="100%"></a>
-
-<p align="center"><a href="https://github.com/awdemos/RegicideOS/releases/download/intro-video/awdemos-RegicideOS-intro.mp4?v=3">Watch or download the intro video with sound (MP4)</a> | <a href="https://github.com/awdemos/RegicideOS/releases/download/intro-video/awdemos-RegicideOS-poster.jpg?v=3">Poster image</a></p>
-<!-- /product-intro-video -->
-
-
 RegicideOS is an immutable Linux distribution built from a Gentoo stage4 base (a prebuilt Gentoo base system tarball) with a read-only Btrfs root filesystem and the COSMIC desktop as the default environment. This repository holds the build pipeline, a Rust installer, and Python update and rollback tools.
 
 > **Development status:** The Dagger and Catalyst pipeline builds stage4, SquashFS, QCOW2, and live ISO artifacts. The repository includes a populated COSMIC overlay. Full production certification is not claimed: disposable OS-image certification is a separate release gate, and bare-metal installation is unverified. See [STATUS.md](STATUS.md) for the recorded evidence.
@@ -361,7 +354,6 @@ RegicideOS is licensed under the **GNU General Public License v3.0**.
 Built on the foundation of Gentoo Linux and the COSMIC Desktop ecosystem.
 
 **© 2026 Andrew White · RegicideOS Project**
-
 
 ---
 
