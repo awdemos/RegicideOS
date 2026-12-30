@@ -7,7 +7,7 @@ RegicideOS is an immutable Linux distribution built from a Gentoo stage4 base (a
 [![Rust](https://img.shields.io/badge/Rust-000000?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Linux](https://img.shields.io/badge/Linux-FCC624?style=for-the-badge&logo=linux&logoColor=black)](https://kernel.org/)
 [![Btrfs](https://img.shields.io/badge/Btrfs-8db600?style=for-the-badge&logo=linux&logoColor=white)](https://btrfs.wiki.kernel.org/)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](https://www.gnu.org/licenses/gpl-3.0)
+[![License: MITNCOAI-1.0](https://img.shields.io/badge/License-MITNCOAI--1.0-blue.svg?style=for-the-badge)](LICENSE)
 
 **Latest release (draft):** [RegicideOS v1.0.2](https://github.com/awdemos/RegicideOS/releases/tag/v1.0.2). Bootable live ISOs for RegicideOS (Gentoo) and RegicideOSArch (Arch), published in split chunks with SHA256 checksums because GitHub caps individual assets at 2 GiB.
 
@@ -349,7 +349,9 @@ Found a bug? Please [file an Issue](https://github.com/awdemos/RegicideOS/issues
 
 ## License
 
-RegicideOS is licensed under the **GNU General Public License v3.0**.
+RegicideOS is source-available under the **MIT + NO CLAUDE + NO OPENAI License (MITNCOAI-1.0)**.
+It is not an OSI-approved open source license. See [LICENSE](LICENSE) for the controlling
+terms, including the Excluded Parties restrictions.
 
 Built on the foundation of Gentoo Linux and the COSMIC Desktop ecosystem.
 
