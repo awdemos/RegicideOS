@@ -1,5 +1,7 @@
 # RegicideOS
 
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor-GitHub%20Sponsors-ea4aaa?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/awdemos)
+
 RegicideOS is an immutable Linux distribution built from a Gentoo stage4 base (a prebuilt Gentoo base system tarball) with a read-only Btrfs root filesystem and the COSMIC desktop as the default environment. This repository holds the build pipeline, a Rust installer, and Python update and rollback tools.
 
 > **Development status:** The Dagger and Catalyst pipeline builds stage4, SquashFS, QCOW2, and live ISO artifacts. The repository includes a populated COSMIC overlay. Full production certification is not claimed: disposable OS-image certification is a separate release gate, and bare-metal installation is unverified. See [STATUS.md](STATUS.md) for the recorded evidence.
